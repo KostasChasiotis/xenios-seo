@@ -13,3 +13,12 @@
 .xseo-schema-list-item { padding:10px; margin:8px 0; background:#f6f7f7; }
 .xseo-schema-list-item > button { margin-left:10px; }
 .xseo-schema-remove { color:#b32d2e!important; margin-top:10px!important; }
+
+.xseo-schema-mapping > h2 { margin-top:0; }
+.xseo-schema-table .column-primary { width:30%; }
+.xseo-schema-table .row-actions { position:static; }
+@media screen and (max-width:782px) {
+    .xseo-schema-table thead { display:none; }
+    .xseo-schema-table tr:not(.no-items) td { display:block!important; width:auto!important; padding:8px 10px; }
+    .xseo-schema-table tr:not(.no-items) td:not(.column-primary)::before { content:attr(data-colname) ': '; font-weight:600; position:static; display:inline; }
+}

@@ -4,11 +4,11 @@ Xenios SEO 1.1.0 incorporates the modular schema definitions from Xenios Schema.
 
 ## Create a mapping
 
-1. Choose a schema type and select **Add schema**. Give it a descriptive mapping name.
+1. In the mapping list select **Add New Schema**, choose a schema type and click **Continue**. Give it a descriptive mapping name. To edit an existing mapping, click its name or **Edit** in the list.
 2. Choose its scope: all supported public pages, a singular post type, a taxonomy archive, a post-type archive, the posts index, or the homepage. For post type/taxonomy scopes choose the target. Each mapping has an independent permanent ID; several mappings of the same schema type are valid.
 3. Use **Map field** to activate only the properties needed. Remove a property to stop mapping it. The property list is generated from the schema blueprint, including nested objects and object lists. Google importance labels are guidance from the original blueprint, not a rich-results eligibility guarantee.
 4. Select a source and optional transformation. `none` uses the blueprint's built-in type conversion. Invalid or empty scalar values are omitted; schema-specific validation suppresses incomplete nodes. Static image/URL list values are one URL or attachment ID per line (URL-only for `sameAs`).
-5. Save the mappings. Disabling a mapping retains its configuration; removing it deletes that central mapping. Reload the page before saving if the central configuration changed in another session.
+5. Select **Save schema mapping** to return to the list. Only this mapping is changed. Disabling a mapping retains its configuration; deleting it requires confirmation from the list. Reload before saving if the central configuration changed in another session. The list displays name, type, scope, status and mapped top-level property count. Existing mapping IDs, references and local overrides remain unchanged.
 
 ### Sources
 
@@ -65,7 +65,7 @@ Open an existing post/page/CPT or a taxonomy term. The **Xenios SEO — Structur
 - **Replace fields:** start from a copy of the inherited mapping and edit its properties locally. This replaces the field tree; subsequent changes to that central field tree do not merge into the local replacement.
 - **Add schema:** create an independent local mapping without modifying the centrally configured rules.
 
-Choose Inherit or remove an added schema to clear its override. Empty override sets are deleted from the database. The same schema metabox is used in both Classic Editor and Gutenberg; it is separate from the existing SEO controls. Taxonomy rules apply to archives, not posts merely assigned to a term. An assigned posts page uses the posts-index scope rather than the singular-page scope.
+Choose Inherit or remove an added schema to clear its override. Expanded or collapsed local schema cards keep their state when other cards or fields are added or removed. Empty override sets are deleted from the database. The same schema metabox is used in both Classic Editor and Gutenberg; it is separate from the existing SEO controls. Taxonomy rules apply to archives, not posts merely assigned to a term. An assigned posts page uses the posts-index scope rather than the singular-page scope.
 
 ## Rendering and storage
 

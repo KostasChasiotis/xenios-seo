@@ -151,4 +151,32 @@ $t->same($context['identity'].'#xseo-org-00001',SchemaManager::graph(Config::map
 $disabledOrg=$org;$disabledOrg['enabled']=false;
 $withoutOrg=SchemaManager::graph(MappingRepository::effective(Config::mappings([$disabledOrg,$trip]),[],$context),$context);
 $t->check(count($withoutOrg)===1 && !isset($withoutOrg[0]['provider']),'Disabled reference is omitted, not dangling');
+// Single-record editor operations must not rewrite unrelated mappings or identities.
+$rev=MappingRepository::revision($all);
+$edited=$all['org-00001'];$edited['name']='New organization label';
+$changed=MappingRepository::revise($all,$rev,'edit','org-00001',[$edited]);
+$t->same($edited,$changed['org-00001'],'Single mapping edit preserves identity');
+$t->same(array_diff_key($all,['org-00001'=>true]),array_diff_key($changed,['org-00001'=>true]),'Editing leaves all unrelated mappings unchanged');
+$t->same(array_keys($all),array_keys($changed),'Editing preserves mapping order');
+$t->same($all['prod-0001']['fields']['offers']['children']['seller'],$changed['prod-0001']['fields']['offers']['children']['seller'],'Existing mapping references preserved');
+$added=MappingRepository::revise($all,$rev,'add','arch-0001',[$archiveMapping]);
+$t->same($all,array_diff_key($added,['arch-0001'=>true]),'Adding does not change existing mappings');
+$t->same($archiveMapping,$added['arch-0001'],'New mapping appended');
+$t->same($all,MappingRepository::revise($added,MappingRepository::revision($added),'delete','arch-0001'),'Deleting removes only selected mapping');
+$t->same([],MappingRepository::revise(['org-00001'=>$all['org-00001']],MappingRepository::revision(['org-00001'=>$all['org-00001']]),'delete','org-00001'),'Last mapping can be deleted');
+$reject=function($current,$revision,$operation,$id,$payload,$label)use($t){try{MappingRepository::revise($current,$revision,$operation,$id,$payload);$t->check(false,$label);}catch(InvalidArgumentException|RuntimeException|JsonException $e){$t->check(true,$label);}};
+$reject($changed,$rev,'edit','org-00001',[$edited],'Stale edit rejected');
+$reject($changed,$rev,'delete','org-00001',[],'Stale delete rejected');
+$reject($all,$rev,'edit','org-00001',[$edited,$all['prod-0001']],'Multi-record edit rejected');
+$reject($all,$rev,'edit','org-00001',[$all['prod-0001']],'Different submitted mapping ID rejected');
+$reject($all,$rev,'add','org-00001',[$edited],'Duplicate add rejected');
+$reject($all,$rev,'edit','arch-0001',[$archiveMapping],'Nonexistent edit rejected');
+$reject($all,$rev,'delete','arch-0001',[],'Nonexistent delete rejected');
+$wrongType=$edited;$wrongType['schema']='person';$wrongType['fields']=[];
+$reject($all,$rev,'edit','org-00001',[$wrongType],'Changing existing schema type rejected');
+$reject($all,$rev,'unknown','org-00001',[],'Unknown operation rejected');
+$many=[];for($i=0;$i<100;$i++){$key=sprintf('mapping-%03d',$i);$many[$key]=$mapping($key,'person',[]);}
+$reject($many,MappingRepository::revision($many),'add','arch-0001',[$archiveMapping],'Collection mapping count limit retained');
+$large=$archiveMapping;$large['fields']['name']=$static(str_repeat('x',Config::MAX_BYTES));
+$reject($all,$rev,'add','arch-0001',[$large],'Aggregate configuration size limit retained');
 $t->finish();

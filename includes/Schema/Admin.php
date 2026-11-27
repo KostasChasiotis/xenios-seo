@@ -33,36 +33,126 @@ final class Admin
                 if (! Meta::supports_taxonomy($screen->taxonomy)) { return; }
             } else { return; }
         }
-        wp_enqueue_script('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.js', [], XSEO_VERSION, true);
+        if ($hook !== 'settings_page_xenios-seo-schema' || self::queried('view') === 'edit' || (self::queried('view') === 'add' && self::queried('schema') !== '')) {
+            wp_enqueue_script('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.js', [], XSEO_VERSION, true);
+        }
         wp_enqueue_style('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.css', [], XSEO_VERSION);
     }
-    private static function hash(array $data): string { return hash('sha256', serialize($data)); }
     private static function posted(string $key): string {
         return isset($_POST[$key]) && is_string($_POST[$key]) ? wp_unslash($_POST[$key]) : '';
     }
+    private static function queried(string $key): string {
+        return isset($_GET[$key]) && is_string($_GET[$key]) ? wp_unslash($_GET[$key]) : '';
+    }
+    private static function url(array $args = []): string {
+        return add_query_arg(['page' => 'xenios-seo-schema'] + $args, admin_url('options-general.php'));
+    }
     public static function saveSettings(): void {
         if (! current_user_can('manage_options')) { wp_die('You cannot manage schema mappings.', '', ['response' => 403]); }
-        check_admin_referer('xseo_schema_settings');
+        $operation = self::posted('xseo_schema_operation');
+        $id = self::posted('xseo_schema_id');
+        check_admin_referer('xseo_schema_settings_' . $operation . '_' . $id);
         try {
-            if (! hash_equals(self::hash(MappingRepository::all()), self::posted('xseo_schema_revision'))) { throw new \RuntimeException('Mappings changed in another session. Reload before saving.'); }
-            $mappings = Config::mappings(Config::decode(self::posted('xseo_schema_payload')));
+            $mappings = MappingRepository::revise(
+                MappingRepository::all(), self::posted('xseo_schema_revision'), $operation, $id,
+                $operation === 'delete' ? [] : Config::decode(self::posted('xseo_schema_payload'))
+            );
             MappingRepository::save($mappings);
         } catch (\Throwable $error) { wp_die(esc_html($error->getMessage()), 'Schema configuration not saved', ['back_link' => true, 'response' => 400]); }
-        wp_safe_redirect(add_query_arg(['page' => 'xenios-seo-schema', 'updated' => '1'], admin_url('options-general.php')));
+        wp_safe_redirect(self::url(['updated' => $operation === 'delete' ? 'deleted' : 'saved']));
         exit;
     }
     public static function settings(): void {
         if (! current_user_can('manage_options')) { return; }
         $mappings = MappingRepository::all();
-        echo '<div class="wrap"><h1>Xenios SEO — Schema Mappings</h1><p>Only enabled mappings are emitted. Add multiple schemas to a post type or taxonomy, or use a global mapping. Map only values intended for public disclosure.</p>';
+        $view = self::queried('view');
+        $id = self::queried('mapping');
+        $labels = SchemaRegistry::selectableLabels();
+        echo '<div class="wrap xseo-schema-settings">';
         if (defined('XENIOS_SCHEMA_VERSION') || \XeniosSEO\Compat::conflicting_seo_active()) { echo '<div class="notice notice-warning"><p>Another SEO/schema plugin is active. Xenios SEO structured data will not be rendered until that plugin is deactivated.</p></div>'; }
-        if (isset($_GET['updated'])) { echo '<div class="notice notice-success is-dismissible"><p>Mappings saved.</p></div>'; }
+        if ($view === 'add') {
+            $slug = self::queried('schema');
+            if (isset($labels[$slug])) {
+                $id = 'm-' . bin2hex(random_bytes(16));
+                self::mappingForm(['id' => $id, 'name' => $labels[$slug], 'schema' => $slug, 'scope' => 'global', 'target' => '', 'enabled' => true, 'fields' => []], $mappings, 'add');
+            } else {
+                self::heading('Add schema mapping');
+                echo '<form method="get" action="' . esc_url(admin_url('options-general.php')) . '"><input type="hidden" name="page" value="xenios-seo-schema"><input type="hidden" name="view" value="add">';
+                echo '<p><label for="xseo_schema_type">Schema type</label></p><select id="xseo_schema_type" name="schema" required><option value="">Choose a schema</option>';
+                foreach ($labels as $key => $label) { echo '<option value="' . esc_attr($key) . '">' . esc_html($label) . '</option>'; }
+                echo '</select> ';
+                submit_button('Continue', 'primary', 'submit', false);
+                echo '</form>';
+            }
+        } elseif (in_array($view, ['edit', 'delete'], true)) {
+            if (! isset($mappings[$id])) {
+                self::heading('Mapping not found');
+                echo '<p>This mapping no longer exists.</p>';
+            } elseif ($view === 'delete') {
+                self::heading('Delete schema mapping');
+                echo '<p>Delete <strong>' . esc_html($mappings[$id]['name']) . '</strong>? This mapping will no longer be emitted. References to it will be omitted and inherited overrides will become inactive.</p>';
+                self::openForm('delete', $id, $mappings);
+                submit_button('Delete schema mapping', 'delete');
+                echo '</form>';
+            } elseif (! isset($labels[$mappings[$id]['schema']])) {
+                self::heading('Schema unavailable');
+                echo '<p>This schema type is no longer registered. Restore the schema class or delete the mapping from the list.</p>';
+            } else {
+                self::mappingForm($mappings[$id], $mappings, 'edit');
+            }
+        } else {
+            self::mappingList($mappings, $labels);
+        }
+        echo '</div>';
+    }
+    private static function heading(string $title): void {
+        echo '<h1>' . esc_html($title) . '</h1><p><a href="' . esc_url(self::url()) . '">Back to schema mappings</a></p>';
+    }
+    private static function openForm(string $operation, string $id, array $mappings): void {
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
-        wp_nonce_field('xseo_schema_settings');
-        echo '<input type="hidden" name="action" value="xseo_save_schemas"><input type="hidden" name="xseo_schema_revision" value="' . esc_attr(self::hash($mappings)) . '">';
-        self::editor('central', $mappings, []);
-        submit_button('Save schema mappings');
-        echo '</form></div>';
+        wp_nonce_field('xseo_schema_settings_' . $operation . '_' . $id);
+        echo '<input type="hidden" name="action" value="xseo_save_schemas"><input type="hidden" name="xseo_schema_operation" value="' . esc_attr($operation) . '"><input type="hidden" name="xseo_schema_id" value="' . esc_attr($id) . '"><input type="hidden" name="xseo_schema_revision" value="' . esc_attr(MappingRepository::revision($mappings)) . '">';
+    }
+    private static function mappingForm(array $mapping, array $mappings, string $operation): void {
+        self::heading(($operation === 'add' ? 'Add' : 'Edit') . ' schema mapping');
+        echo '<p>Only enabled mappings are emitted. Map only values intended for public disclosure.</p>';
+        self::openForm($operation, $mapping['id'], $mappings);
+        self::editor('single', [$mapping['id'] => $mapping], [], $mappings);
+        submit_button('Save schema mapping');
+        echo '</form>';
+    }
+    private static function scopeLabel(array $mapping): string {
+        $target = $mapping['target'] ?? '';
+        return match ($mapping['scope'] ?? '') {
+            'global' => 'All supported pages',
+            'homepage' => 'Homepage',
+            'posts_index' => 'Posts index',
+            'post_type' => 'Post type: ' . (get_post_type_object($target)->label ?? $target),
+            'post_type_archive' => 'Post type archive: ' . (get_post_type_object($target)->label ?? $target),
+            'taxonomy' => 'Taxonomy archive: ' . (get_taxonomy($target)->label ?? $target),
+            default => 'Unknown scope',
+        };
+    }
+    private static function mappingList(array $mappings, array $labels): void {
+        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a><hr class="wp-header-end">';
+        $updated = self::queried('updated');
+        if (in_array($updated, ['saved', 'deleted'], true)) { echo '<div class="notice notice-success is-dismissible"><p>' . ($updated === 'saved' ? 'Schema mapping saved.' : 'Schema mapping deleted.') . '</p></div>'; }
+        echo '<p>Configure independent schemas for the same content type or all supported pages. Only enabled mappings are emitted.</p>';
+        echo '<table class="wp-list-table widefat fixed striped table-view-list xseo-schema-table"><thead><tr><th scope="col" class="column-primary">Mapping name</th><th scope="col">Schema type</th><th scope="col">Applies to</th><th scope="col">Status</th><th scope="col">Mapped properties</th></tr></thead><tbody>';
+        if ($mappings === []) { echo '<tr class="no-items"><td colspan="5">No schema mappings yet.</td></tr>'; }
+        foreach ($mappings as $id => $mapping) {
+            $edit = self::url(['view' => 'edit', 'mapping' => $id]);
+            $delete = self::url(['view' => 'delete', 'mapping' => $id]);
+            $name = $mapping['name'] !== '' ? $mapping['name'] : '(Untitled)';
+            $available = isset($labels[$mapping['schema']]);
+            echo '<tr><td class="column-primary" data-colname="Mapping name"><strong>' . ($available ? '<a class="row-title" href="' . esc_url($edit) . '">' . esc_html($name) . '</a>' : esc_html($name)) . '</strong>';
+            echo '<div class="row-actions">' . ($available ? '<span class="edit"><a href="' . esc_url($edit) . '">Edit</a> | </span>' : '') . '<span class="trash"><a href="' . esc_url($delete) . '">Delete</a></span></div></td>';
+            echo '<td data-colname="Schema type">' . esc_html($labels[$mapping['schema']] ?? $mapping['schema']) . '</td>';
+            echo '<td data-colname="Applies to">' . esc_html(self::scopeLabel($mapping)) . '</td>';
+            echo '<td data-colname="Status">' . ($available ? (! empty($mapping['enabled']) ? 'Enabled' : 'Disabled') : 'Unavailable') . '</td>';
+            echo '<td data-colname="Mapped properties">' . count($mapping['fields']) . '</td></tr>';
+        }
+        echo '</tbody></table>';
     }
     public static function postBox(string $type, $post): void {
         $object = get_post_type_object($type);
@@ -124,7 +214,7 @@ final class Admin
             'types' => $types, 'taxonomies' => $taxonomies, 'sources' => Config::SOURCES,
             'sourceFields' => ['post_field' => Config::POST_FIELDS, 'site_option' => Config::SITE_OPTIONS, 'author_field' => Config::AUTHOR_FIELDS, 'term_field' => Config::TERM_FIELDS, 'seo' => Config::SEO_FIELDS],
             'transforms' => array_map(fn($item) => $item->value, ValueTransformer::cases())];
-        $value = wp_json_encode($mode === 'central' ? $mappings : $local, JSON_INVALID_UTF8_SUBSTITUTE);
+        $value = wp_json_encode($mode === 'local' ? $local : $mappings, JSON_INVALID_UTF8_SUBSTITUTE);
         echo '<div class="xseo-schema-editor"><input type="hidden" name="xseo_schema_payload" value="' . esc_attr($value) . '"><script type="application/json" class="xseo-schema-state">' . wp_json_encode($state, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) . '</script><div class="xseo-schema-ui"></div><noscript>Enable JavaScript to edit structured data.</noscript></div>';
     }
 }

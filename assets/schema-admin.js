@@ -18,7 +18,8 @@
     if (!(value in options) && value) { const opt = el('option', value + ' (unavailable)'); opt.value = value; node.append(opt); }
     node.value = value; node.addEventListener('change', () => fn(node.value)); return node;
   }
-  const choices = arr => Object.fromEntries(arr.map(key => [key, key.replaceAll('_', ' ')]));
+  const sourceLabels = {acf_field:'ACF field', acf_repeater:'ACF repeater', acf_sub_field:'ACF repeater subfield'};
+  const choices = arr => Object.fromEntries(arr.map(key => [key, sourceLabels[key] || key.replaceAll('_', ' ')]));
   function input(value, fn, placeholder = '') {
     const node = el('input'); node.type = 'text'; node.value = value || ''; node.placeholder = placeholder;
     node.addEventListener('input', () => fn(node.value)); return node;
@@ -31,6 +32,9 @@
     const ui = root.querySelector('.xseo-schema-ui');
     root.dataset.ready = '1';
     const local = state.mode === 'local';
+    const single = !local;
+    const expanded = new Map();
+    const cards = new Map();
     const mappings = state.mappings || {};
     const overrides = state.local || {};
     // PHP serializes empty associative arrays as []; convert field maps to objects before editing.
@@ -46,17 +50,21 @@
     Object.values(overrides).forEach(entry => { if (entry.mapping) entry.mapping.fields = normalizeFields(entry.mapping.fields); });
     const schemas = state.schemas;
     const save = () => { hidden.value = JSON.stringify(local ? overrides : mappings); hidden.dispatchEvent(new Event('change', {bubbles:true})); };
-    const refresh = () => { render(); save(); };
+    const refresh = () => {
+      cards.forEach((card, key) => expanded.set(key, card.open));
+      cards.clear();
+      render(); save();
+    };
     const schemaOptions = Object.fromEntries(Object.entries(schemas).map(([key, item]) => [key, item.label]));
     function newMapping(slug) { return {id:id(), name:schemas[slug].label, schema:slug, scope:'global', target:'', enabled:true, fields:{}}; }
     function addControl() {
       const row = el('div', undefined, 'xseo-schema-row');
       const picker = select(schemaOptions, Object.keys(schemaOptions)[0], () => {});
-      row.append(picker, button('Add schema', () => { const mapping = newMapping(picker.value); if (local) overrides[mapping.id] = {action:'add', mapping}; else mappings[mapping.id] = mapping; refresh(); }, 'button button-primary'));
+      row.append(picker, button('Add schema', () => { const mapping = newMapping(picker.value); overrides[mapping.id] = {action:'add', mapping}; refresh(); }, 'button button-primary'));
       return row;
     }
     function referenceChoices(field, current) {
-      const all = local ? {...state.central, ...Object.fromEntries(Object.entries(overrides).filter(([,v]) => v.action==='add').map(([key,v]) => [key,v.mapping]))} : mappings;
+      const all = local ? {...state.central, ...Object.fromEntries(Object.entries(overrides).filter(([,v]) => v.action==='add').map(([key,v]) => [key,v.mapping]))} : {...state.central, ...mappings};
       return {'':'Choose a mapping', ...Object.fromEntries(Object.entries(all).filter(([key,v]) => key !== current && (!field.schema || v.schema===field.schema)).map(([key,v]) => [key, v.name + ' (' + (schemaOptions[v.schema] || v.schema) + ')']))};
     }
     function sourceEditor(source, field, change, loopOnly = false) {
@@ -98,7 +106,7 @@
         if (existing) {
           const change = (value, redraw=false) => {config[field.key].source=value; if(redraw) refresh(); else save();};
           if (field.type === 'object') {
-            const modes = {object:'Nested fields',reference:'Reference another mapping'};
+            const modes = {object:'Nested schema object',reference:'Reference another mapping'};
             section.append(labelled('Object', select(modes, existing.mode, mode => { config[field.key] = mode==='object'?initial(field):{mode,reference:''}; refresh(); })));
             if (existing.mode==='reference') section.append(labelled('Mapping',select(referenceChoices(field,current),existing.reference||'',value=>{existing.reference=value;save();})));
             else {
@@ -107,7 +115,7 @@
               section.append(tree(children,existing.children,current,depth+1));
             }
           } else if (field.type === 'object_list') {
-            section.append(labelled('List',select({foreach:'Repeat over a field',items:'Manual items'},existing.mode,mode=>{config[field.key]=mode==='foreach'?initial(field):{mode,items:[]};refresh();})));
+            section.append(labelled('List',select({foreach:'Generate from repeater / list',items:'Manual items'},existing.mode,mode=>{config[field.key]=mode==='foreach'?initial(field):{mode,items:[]};refresh();})));
             if(existing.mode==='foreach') {section.append(sourceEditor(existing.source,field,change,true),tree(field.children,existing.children,current,depth+1));}
             else {existing.items.forEach((item,i)=>{const box=el('div',undefined,'xseo-schema-list-item');box.append(el('strong','Item '+(i+1)),button('Remove item',()=>{existing.items.splice(i,1);refresh();}),tree(field.children,item,current,depth+1));section.append(box);});section.append(button('Add item',()=>{existing.items.push({});refresh();}));}
           } else {
@@ -119,9 +127,12 @@
       return wrap;
     }
     function mappingCard(mapping, inherited=false) {
-      const card = el('details', undefined, 'xseo-schema-mapping');
-      card.open = true;
-      const summary = el('summary', mapping.name + ' — ' + (schemaOptions[mapping.schema] || mapping.schema)); card.append(summary);
+      const card = el(single ? 'section' : 'details', undefined, 'xseo-schema-mapping');
+      if (!single) {
+        card.open = expanded.get(mapping.id) ?? true;
+        cards.set(mapping.id, card);
+      }
+      const summary = el(single ? 'h2' : 'summary', mapping.name + ' — ' + (schemaOptions[mapping.schema] || mapping.schema)); card.append(summary);
       if (!inherited) card.append(labelled('Mapping name', input(mapping.name, v=>{mapping.name=v;summary.textContent=v+' — '+(schemaOptions[mapping.schema]||mapping.schema);save();})));
       if (!local) {
         const toggle=el('input');toggle.type='checkbox';toggle.checked=mapping.enabled;toggle.addEventListener('change',()=>{mapping.enabled=toggle.checked;save();});card.append(labelled('Enabled',toggle));
@@ -130,7 +141,7 @@
       }
       if (schemas[mapping.schema]) card.append(tree(schemas[mapping.schema].fields,mapping.fields,mapping.id));
       else card.append(el('p','Schema is no longer registered. Remove this mapping or restore the schema.'));
-      if(!inherited) card.append(button('Remove schema',()=>{if(local)delete overrides[mapping.id];else delete mappings[mapping.id];refresh();},'button xseo-schema-remove'));
+      if(!single && !inherited) card.append(button('Remove schema',()=>{delete overrides[mapping.id];refresh();},'button xseo-schema-remove'));
       return card;
     }
     function render() {
@@ -139,13 +150,13 @@
         Object.entries(mappings).forEach(([key,mapping])=>{
           const box=el('div',undefined,'xseo-schema-inherited');
           const action=overrides[key]?.action||'inherit';
-          box.append(el('strong',mapping.name+' — '+(schemaOptions[mapping.schema]||mapping.schema)),labelled('For this content',select({inherit:'Inherit',disable:'Disable',replace:'Replace fields'},action,v=>{if(v==='inherit')delete overrides[key];else if(v==='disable')overrides[key]={action:v};else overrides[key]={action:v,mapping:clone(mapping)};refresh();})));
+          box.append(el('strong',mapping.name+' — '+(schemaOptions[mapping.schema]||mapping.schema)),labelled('For this content',select({inherit:'Inherit',disable:'Disable',replace:'Replace fields'},action,v=>{if(v==='inherit')delete overrides[key];else if(v==='disable')overrides[key]={action:v};else {overrides[key]={action:v,mapping:clone(mapping)};expanded.delete(key);}refresh();})));
           if(action==='replace') box.append(mappingCard(overrides[key].mapping,true));
           ui.append(box);
         });
         Object.entries(overrides).forEach(([key,entry])=>{if(entry.action==='add')ui.append(mappingCard(entry.mapping));else if(!mappings[key]){const row=el('div',undefined,'xseo-schema-row');row.append(el('span','Inactive or removed inherited mapping: '+key),button('Remove override',()=>{delete overrides[key];refresh();}));ui.append(row);}});
       } else Object.values(mappings).forEach(mapping=>ui.append(mappingCard(mapping)));
-      ui.append(addControl());
+      if (!single) ui.append(addControl());
     }
     render();
   }

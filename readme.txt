@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,11 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.1.1 =
+* Replace the central mapping accordion with a WordPress-style list and dedicated add, edit and delete confirmation screens.
+* Preserve local schema expansion state during edits, and clarify nested schema and repeater labels.
+* Save one mapping at a time without changing unrelated mappings or their references. Existing configuration is preserved.
 
 = 1.1.0 =
 * Add mapping-driven modular Schema.org engine, visual mapping editor and local overrides.

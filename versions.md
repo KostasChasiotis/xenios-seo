@@ -1,6 +1,15 @@
 # Xenios SEO versions
 
-## 1.1.0 — structured data mappings (pending Docker verification)
+## 1.1.1 — schema mapping administration
+
+- Replace the central accordion with a native-style mapping list, dedicated add/edit screens and a POST-backed delete confirmation. Show mapping name, schema type, scope, enabled status and mapped top-level property count.
+- Save one mapping per operation, preserving existing IDs, references, scope and unrelated configuration; retain stale-form detection, nonce/capability checks and aggregate configuration limits. No new storage or migration.
+- Keep expanded/collapsed state in local schema editors across add/remove and field changes. Clarify nested schema object and ACF repeater labels. Schema rendering and relationship behavior remain unchanged.
+- Add regression checks for single-mapping mutations, list and form markup, and local accordion state.
+
+Verification: 161 existing and 84 schema PHP checks, Node editor smoke suites and package/syntax checks pass locally. Docker integration and real browser verification pending.
+
+## 1.1.0 — verified automated baseline (structured data mappings)
 
 - Port modular schema definitions, registry, blueprints and value objects from Xenios Schema, with TouristTrip registration and new WebSite/CollectionPage root schemas.
 - Introduce explicitly configured global, post-type, taxonomy, post-type-archive, posts-index and homepage mappings. Multiple instances of the same type retain independent IDs; references only target applicable, valid nodes.
@@ -10,7 +19,7 @@
 - PHP 8.1+ required for retained typed classes. Existing WordPress 6.0+ minimum and Docker baseline remain unchanged.
 - Add local PHP and JavaScript tests, real WordPress HTTP/storage integration assertions, and mapping guide. No changes to the established basic SEO behavior.
 
-Verification: 161 existing PHP checks and 65 schema checks pass locally, along with both Node smoke suites and packaging/syntax checks. Full Docker integration, native WordPress browser editing and live ACF Pro verification pending.
+Verification: 161 existing PHP checks and 65 schema checks pass locally, along with both Node smoke suites and packaging/syntax checks. Full Docker suite passed (user-confirmed November 27, 2026). Native WordPress browser editing and live ACF Pro verification are not fully recorded.
 
 ## 1.0.4 — verified baseline (posts index SEO)
 

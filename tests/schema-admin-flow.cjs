@@ -33,24 +33,23 @@ function mount(state){
 }
 const click=(app,label,n=0)=>{const b=app.all().filter(node=>node.tag==='button'&&node.textContent===label)[n];assert(b,label);b.fire('click');};
 const control=(app,label,n=0)=>{const l=app.all().filter(node=>node.tag==='label'&&node.children[0]?.textContent===label)[n];assert(l,label);return l.children[1];};
-const app=mount({mode:'central',mappings:{'org-00001':org},local:{},central:{}});
+const app=mount({mode:'single',mappings:{'org-00001':org},local:{},central:{'org-00001':org}});
 click(app,'Map field'); // PHP empty fields array must become associative object.
 control(app,'Value').fire('input','Visit Meteora');
 assert.equal(app.json()['org-00001'].fields.name.source.value,'Visit Meteora');
 click(app,'Map field');control(app,'Values').fire('input','https://example.test/a\nhttps://example.test/b');
 assert.deepEqual(app.json()['org-00001'].fields.sameAs.source.value,['https://example.test/a','https://example.test/b']);
-// Change scope and target; multiple mappings independent.
 control(app,'Applies to').fire('change','post_type');assert.equal(app.json()['org-00001'].target,'tour');
-const picker=app.all().filter(n=>n.tag==='select').at(-1);picker.value='faq_page';click(app,'Add schema');
-let faqId=Object.keys(app.json()).find(key=>key!=='org-00001');assert.equal(app.json()[faqId].schema,'faq_page');
-click(app,'Map field'); // mainEntity
-control(app,'List').fire('change','items');click(app,'Add item');
-click(app,'Map field');control(app,'Value',1).fire('input','Question?'); // second value: org name, then FAQ name
-click(app,'Map field'); // acceptedAnswer
-click(app,'Map field'); // nested text
-control(app,'Value',2).fire('input','Answer.');
-assert.equal(app.json()[faqId].fields.mainEntity.items[0].acceptedAnswer.children.text.source.value,'Answer.');
-click(app,'Remove schema',1);assert.equal(Object.keys(app.json()).length,1);
+const faq={id:'faq-00001',name:'FAQ',schema:'faq_page',enabled:true,scope:'global',target:'',fields:{}};
+const faqApp=mount({mode:'single',mappings:{[faq.id]:faq},local:{},central:{[org.id]:org}});
+click(faqApp,'Map field'); // mainEntity
+control(faqApp,'List').fire('change','items');click(faqApp,'Add item');
+click(faqApp,'Map field');control(faqApp,'Value').fire('input','Question?');
+click(faqApp,'Map field'); // acceptedAnswer
+click(faqApp,'Map field'); // nested text
+control(faqApp,'Value',1).fire('input','Answer.');
+assert.equal(faqApp.json()[faq.id].fields.mainEntity.items[0].acceptedAnswer.children.text.source.value,'Answer.');
+const cards = app => app.all().filter(n=>n.tag==='details');
 const local=mount({mode:'local',mappings:{'org-00001':org},local:{},central:{'org-00001':org}});
 control(local,'For this content').fire('change','disable');assert.deepEqual(local.json()['org-00001'],{action:'disable'});
 control(local,'For this content').fire('change','replace');click(local,'Map field');control(local,'Value').fire('input','Local organization');
@@ -59,5 +58,20 @@ control(local,'For this content').fire('change','inherit');assert.deepEqual(loca
 local.all().filter(n=>n.tag==='select').at(-1).value='tourist_trip';click(local,'Add schema');const added=Object.values(local.json())[0];assert.equal(added.action,'add');
 click(local,'Map field');control(local,'Value').fire('input','A trip');
 click(local,'Map field');control(local,'Object').fire('change','reference');control(local,'Mapping').fire('change','org-00001');assert.equal(Object.values(local.json())[0].mapping.fields.provider.reference,'org-00001');
+cards(local)[0].open=false;
+local.all().filter(n=>n.tag==='select').at(-1).value='faq_page';click(local,'Add schema');
+assert.equal(cards(local)[0].open,false,'Adding local schema preserves closed state');
+assert.equal(cards(local)[1].open,true);
+click(local,'Remove schema',1);assert.equal(cards(local)[0].open,false,'Removing local schema preserves closed state');
 click(local,'Remove schema');assert.deepEqual(local.json(),{});
-console.log('PASS: Schema mapping editor add/remove, associative fields, list items, scopes, inheritance, replacement and references.');
+// Dedicated central editor submits one mapping but keeps all central references.
+const trip={id:'trip-00001',name:'Trip',schema:'tourist_trip',enabled:true,scope:'post_type',target:'tour',fields:{}};
+const single=mount({mode:'single',mappings:{[trip.id]:trip},central:{[org.id]:org,[trip.id]:trip},local:{}});
+assert.equal(cards(single).length,0,'Single edit screen is not an accordion');
+assert.equal(single.all().filter(n=>n.tag==='button'&&['Add schema','Remove schema'].includes(n.textContent)).length,0);
+click(single,'Map field');control(single,'Value').fire('input','Visit Meteora trip');
+click(single,'Map field');control(single,'Object').fire('change','reference');control(single,'Mapping').fire('change',org.id);
+assert.deepEqual(Object.keys(single.json()),[trip.id]);
+assert.equal(single.json()[trip.id].fields.provider.reference,org.id);
+assert.equal(single.json()[trip.id].fields.name.source.value,'Visit Meteora trip');
+console.log('PASS: Schema mapping editor add/remove, associative fields, list items, scopes, inheritance, replacement, references, single-mapping editing and accordion state.');
