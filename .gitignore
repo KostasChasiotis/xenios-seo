@@ -1,0 +1,8 @@
+.env
+results.md
+artifacts/*
+!artifacts/.gitkeep
+.DS_Store
+._*
+/dist/
+xenios-seo.zip

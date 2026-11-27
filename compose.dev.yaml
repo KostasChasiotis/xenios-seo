@@ -1,0 +1,5 @@
+# Optional manual browser testing. Never loaded by test.sh.
+services:
+  wordpress:
+    ports:
+      - "127.0.0.1:${WP_PORT:-8080}:80"

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMP="$(mktemp -d "${TMPDIR:-/tmp}/xseo-package-test.XXXXXX")"
+trap 'rm -rf -- "$TEMP"' EXIT
+bash "$ROOT/package.sh" "$TEMP/plugin.zip"
+unzip -tq "$TEMP/plugin.zip"
+unzip -Z -1 "$TEMP/plugin.zip" > "$TEMP/list"
+for file in xenios-seo.php uninstall.php readme.txt includes/Meta.php includes/Frontend.php includes/Compat.php includes/Admin.php assets/admin.js; do
+    grep -Fxq "xenios-seo/$file" "$TEMP/list" || { echo "FAIL: missing runtime file $file"; exit 1; }
+done
+# Validate each entry with Bash glob patterns, not grep/awk regexes.
+# This works with macOS Bash 3.2 and Linux without regex dialect differences.
+while IFS= read -r entry || [[ -n "$entry" ]]; do
+    case "$entry" in
+        xenios-seo/|xenios-seo/xenios-seo.php|xenios-seo/uninstall.php|xenios-seo/readme.txt|xenios-seo/LICENSE|xenios-seo/LICENSE.txt|xenios-seo/includes/*|xenios-seo/assets/*|xenios-seo/languages/*)
+            ;;
+        *)
+            printf 'FAIL: non-runtime path packaged: %s\n' "$entry" >&2
+            exit 1
+            ;;
+    esac
+    case "/${entry%/}/" in
+        */.DS_Store/*|*/.git/*|*/.github/*|*/tests/*|*/node_modules/*|*/__pycache__/*|*/.env*/*|*/._*/*)
+            printf 'FAIL: unwanted path packaged: %s\n' "$entry" >&2
+            exit 1
+            ;;
+    esac
+done < "$TEMP/list"
+echo 'PASS: Installable ZIP structure and production-only allowlist.'
