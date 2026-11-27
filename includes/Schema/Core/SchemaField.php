@@ -7,6 +7,7 @@ namespace XeniosSEO\Schema\Core;
 use XeniosSEO\Schema\Enums\FieldPlacement;
 use XeniosSEO\Schema\Enums\FieldValueType;
 use XeniosSEO\Schema\Enums\Importance;
+use XeniosSEO\Schema\ValueObjects\EnumValue;
 
 /**
  * Defines a single mappable schema field.
@@ -22,6 +23,7 @@ final class SchemaField
 {
     /**
      * @param array<int, SchemaField> $children
+     * @param class-string<\BackedEnum>|null $enumeration Allowed values, independent of the underlying scalar type.
      */
     public function __construct(
         public readonly string $key,
@@ -34,6 +36,7 @@ final class SchemaField
         public readonly bool $loopable = false,
         public readonly array $children = [],
         public readonly string $description = '',
+        public readonly ?string $enumeration = null,
     ) {}
 
     /**
@@ -53,6 +56,7 @@ final class SchemaField
             'schema'      => $this->schema,
             'loopable'    => $this->loopable,
             'description' => $this->description,
+            'choices'     => $this->enumeration === null ? [] : EnumValue::choices($this->enumeration),
             'children'    => array_map(
                 static fn(SchemaField $field): array => $field->toArray(),
                 $this->children

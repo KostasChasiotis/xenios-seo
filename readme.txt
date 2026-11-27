@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.1.1
+Stable tag: 1.1.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,14 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.1.3 =
+* Full-width mapping editor, native Media Library for static images and lists, and schema-defined availability/currency dropdowns with dynamic sources retained.
+
+= 1.1.2 =
+* Adopt compact ACF-style mapping tables with expandable properties, live source/value summaries and nested object/list tables.
+* Keep advanced settings collapsed by default and preserve independent property expansion state during editing.
+* Existing schema configuration, storage and rendering behavior are unchanged.
 
 = 1.1.1 =
 * Replace the central mapping accordion with a WordPress-style list and dedicated add, edit and delete confirmation screens.

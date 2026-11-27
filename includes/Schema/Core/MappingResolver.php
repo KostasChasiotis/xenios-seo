@@ -2,6 +2,8 @@
 declare(strict_types=1);
 namespace XeniosSEO\Schema\Core;
 
+use XeniosSEO\Schema\ValueObjects\EnumValue;
+
 /** Resolve only declared properties. Recursion supports nested repeaters and static lists. */
 final class MappingResolver
 {
@@ -43,7 +45,9 @@ final class MappingResolver
                 if ($transform !== 'none') { $value = $this->normalizer->normalize($value, $transform); }
                 $default = match ($type) { 'image' => 'image_url', 'image_list' => 'image_urls', 'url' => 'url', 'number' => 'number', 'integer' => 'integer', 'boolean' => 'boolean', 'date' => $transform === 'date_w3c' ? 'date_w3c' : 'date', 'time' => 'time', default => 'text' };
                 // Apply blueprint type even if the chosen transformer was incompatible.
-                if ($type === 'url_list') {
+                if ($field->enumeration !== null) {
+                    $value = EnumValue::normalize($field->enumeration, $value);
+                } elseif ($type === 'url_list') {
                     $value = array_values(array_unique(array_filter(array_map(fn($item) => $this->normalizer->normalize($item, 'url'), is_array($value) ? $value : [$value]))));
                 } elseif ($transform !== $default) { $value = $this->normalizer->normalize($value, $default); }
             } else { continue; }

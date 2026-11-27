@@ -34,7 +34,8 @@ final class Admin
             } else { return; }
         }
         if ($hook !== 'settings_page_xenios-seo-schema' || self::queried('view') === 'edit' || (self::queried('view') === 'add' && self::queried('schema') !== '')) {
-            wp_enqueue_script('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.js', [], XSEO_VERSION, true);
+            wp_enqueue_media();
+            wp_enqueue_script('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.js', ['media-editor'], XSEO_VERSION, true);
         }
         wp_enqueue_style('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.css', [], XSEO_VERSION);
     }

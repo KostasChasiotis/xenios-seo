@@ -179,4 +179,77 @@ $many=[];for($i=0;$i<100;$i++){$key=sprintf('mapping-%03d',$i);$many[$key]=$mapp
 $reject($many,MappingRepository::revision($many),'add','arch-0001',[$archiveMapping],'Collection mapping count limit retained');
 $large=$archiveMapping;$large['fields']['name']=$static(str_repeat('x',Config::MAX_BYTES));
 $reject($all,$rev,'add','arch-0001',[$large],'Aggregate configuration size limit retained');
+// Enum choices are declared by the schema blueprint, not hardcoded by the editor.
+$availabilityClass=\XeniosSEO\Schema\Enums\ItemAvailability::class;
+$currencyClass=\XeniosSEO\Schema\Enums\Currency::class;
+$offerSchema=new \XeniosSEO\Schema\Schemas\Offer();
+$offerFields=array_column($offerSchema::blueprint()->fields,null,'key');
+$availabilityMembers=['BackOrder','Discontinued','InStock','InStoreOnly','LimitedAvailability','MadeToOrder','OnlineOnly','OutOfStock','PreOrder','PreSale','Reserved','SoldOut'];
+$t->same($availabilityClass,$offerFields['availability']->enumeration,'Availability uses Schema.org enum in blueprint');
+$t->same(array_map(fn($member)=>'https://schema.org/'.$member,$availabilityMembers),array_keys($offerFields['availability']->toArray()['choices']),'All 12 ItemAvailability choices exported');
+$t->same('In Stock',$offerFields['availability']->toArray()['choices']['https://schema.org/InStock'],'Human-readable availability option');
+$t->same($currencyClass,$offerFields['priceCurrency']->enumeration,'Price currency uses existing supported currency enum');
+$t->same('EUR',$offerFields['priceCurrency']->toArray()['choices']['EUR'],'Currency dropdown includes EUR');
+$t->same(count($currencyClass::cases()),count($offerFields['priceCurrency']->toArray()['choices']),'All supported currency codes exported');
+$nestedOffer=array_column(array_column(\XeniosSEO\Schema\Schemas\Product::blueprint()->toArray()['fields'],null,'key')['offers']['children'],null,'key');
+$t->same($offerFields['availability']->toArray()['choices'],$nestedOffer['availability']['choices'],'Nested Product Offer exports the same enum');
+$resolver=new \XeniosSEO\Schema\Core\MappingResolver();
+$resolveOffer=fn($availability,$currency='EUR')=>$resolver->resolve(['price'=>$static(55),'priceCurrency'=>$static($currency),'availability'=>$static($availability)],$offerSchema::blueprint()->fields,$context,fn()=>null);
+foreach($availabilityMembers as $member) {
+    $url='https://schema.org/'.$member;
+    $t->same($url,$resolveOffer($member)['availability']??null,'Short enum member normalizes: '.$member);
+}
+$t->same('https://schema.org/InStock',$resolveOffer('http://schema.org/InStock')['availability']??null,'Legacy HTTP URI normalized to HTTPS');
+$t->same('https://schema.org/InStock',$resolveOffer('https://schema.org/InStock')['availability']??null,'Canonical URI preserved');
+$t->same('EUR',$resolveOffer('InStock','eur')['priceCurrency']??null,'Lowercase currency normalized');
+foreach(['https://example.test/InStock','https://schema.org/NotAValue','', ['InStock'],false] as $invalid) {
+    $t->check(!isset($resolveOffer($invalid)['availability']),'Invalid availability omitted: '.json_encode($invalid));
+}
+$t->check(!isset($resolveOffer('InStock','XYZ')['priceCurrency']),'Unsupported currency omitted');
+$t->same('https://schema.org/Reserved',$offerSchema->assemble(['price'=>55,'priceCurrency'=>'EUR','availability'=>'Reserved'])['availability']??null,'Direct Offer assembly uses validated enum');
+$t->check(!isset($offerSchema->assemble(['price'=>55,'priceCurrency'=>'EUR','availability'=>'invalid'])['availability']),'Invalid optional availability does not suppress Offer');
+$GLOBALS['acf']['tour_availability']=['key'=>'field_availability','type'=>'select'];
+$GLOBALS['acf_values']['field_availability']='PreOrder';
+$enumProduct=$product;$enumProduct['fields']['offers']['children']['availability']=$source('acf_field','tour_availability');
+$enumProduct['fields']['offers']['children']['priceCurrency']=$static('eur');
+$enumNode=SchemaManager::graph(Config::mappings([$org,$enumProduct]),$context)[1];
+$t->same('https://schema.org/PreOrder',$enumNode['offers']['availability']??null,'Dynamic ACF availability resolves to canonical member');
+$t->same('EUR',$enumNode['offers']['priceCurrency']??null,'Dynamic mapping does not alter currency validation');
+$enumProduct['fields']['offers']['children']['availability']=$static('http://schema.org/PreSale');
+$enumSaved=Config::mappings([$enumProduct]);
+$t->same('http://schema.org/PreSale',$enumSaved[$enumProduct['id']]['fields']['offers']['children']['availability']['source']['value'],'Legacy static enum payload preserved without migration');
+$t->same('https://schema.org/PreSale',SchemaManager::graph($enumSaved,$context)[0]['offers']['availability']??null,'Legacy enum payload renders canonical value');
+// Native picker writes the existing static representation: attachment IDs or URL/ID lists.
+$mediaOrg=$org;$mediaOrg['fields']['logo']=$static('10');
+$mediaProduct=$product;$mediaProduct['fields']['image']=$static(['10','https://example.test/second.jpg','10','99']);
+$mediaNodes=SchemaManager::graph(Config::mappings([$mediaOrg,$mediaProduct]),$context);
+$t->same('https://example.test/image.jpg',$mediaNodes[0]['logo']??null,'Selected static logo ID resolves to attachment URL');
+$t->same(['https://example.test/image.jpg','https://example.test/second.jpg'],$mediaNodes[1]['image']??null,'Static image list resolves IDs, retains URLs, skips missing IDs and duplicates');
+$mediaOrg['fields']['logo']=$static('99');
+$t->check(!isset(SchemaManager::graph(Config::mappings([$mediaOrg]),$context)[0]['logo']),'Deleted or missing static image omitted');
+$mediaOrg['fields']['logo']=$static('https://example.test/manual-logo.png');
+$t->same('https://example.test/manual-logo.png',SchemaManager::graph(Config::mappings([$mediaOrg]),$context)[0]['logo']??null,'Manual static image URL remains supported');
+// Load native media only where a schema editor is actually rendered.
+define('XSEO_URL','https://example.test/plugin/');define('XSEO_VERSION','1.1.3');
+function current_user_can($cap) { return $GLOBALS['schema_can_manage']??true; }
+function get_current_screen() { return $GLOBALS['schema_screen']??null; }
+function get_post_type_object($type) { return (object)['public'=>$type==='tour']; }
+function get_taxonomy($tax) { return (object)['public'=>$tax==='destination']; }
+function is_taxonomy_viewable($tax) { return $tax->public; }
+function wp_unslash($value) { return $value; }
+function wp_enqueue_media() { $GLOBALS['schema_assets'][]='media'; }
+function wp_enqueue_script($handle,$src,$deps,$version,$footer) { $GLOBALS['schema_assets'][]=[$handle,$deps]; }
+function wp_enqueue_style($handle,$src,$deps,$version) { $GLOBALS['schema_assets'][]=$handle; }
+$schemaAssets=\XeniosSEO\Schema\Admin::class;
+$assetCheck=function($hook,$query,$screen=null,$can=true)use($schemaAssets){$_GET=$query;$GLOBALS['schema_screen']=$screen;$GLOBALS['schema_can_manage']=$can;$GLOBALS['schema_assets']=[];$schemaAssets::assets($hook);return $GLOBALS['schema_assets'];};
+$expectedAssets=['media',['xseo-schema-admin',['media-editor']],'xseo-schema-admin'];
+$t->same(['xseo-schema-admin'],$assetCheck('settings_page_xenios-seo-schema',[]),'Schema list does not load media or mapping JS');
+$t->same(['xseo-schema-admin'],$assetCheck('settings_page_xenios-seo-schema',['view'=>'add']),'Schema type selection does not load media');
+$t->same($expectedAssets,$assetCheck('settings_page_xenios-seo-schema',['view'=>'add','schema'=>'organization']),'New mapping editor loads native media and script dependency');
+$t->same($expectedAssets,$assetCheck('settings_page_xenios-seo-schema',['view'=>'edit']),'Existing mapping editor loads native media');
+$t->same($expectedAssets,$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'tour']),'Post override editor loads native media');
+$t->same($expectedAssets,$assetCheck('term.php',[],(object)['base'=>'term','taxonomy'=>'destination']),'Term override editor loads native media');
+$t->same([],$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'private']),'Private post screens do not load schema media');
+$t->same([],$assetCheck('settings_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
+$_GET=[];
 $t->finish();

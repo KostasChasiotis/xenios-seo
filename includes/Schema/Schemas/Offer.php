@@ -10,6 +10,9 @@ use XeniosSEO\Schema\Core\SchemaField;
 use XeniosSEO\Schema\Enums\FieldPlacement;
 use XeniosSEO\Schema\Enums\FieldValueType;
 use XeniosSEO\Schema\Enums\Importance;
+use XeniosSEO\Schema\Enums\Currency;
+use XeniosSEO\Schema\Enums\ItemAvailability;
+use XeniosSEO\Schema\ValueObjects\EnumValue;
 
 /**
  * Defines and assembles a Schema.org Offer node.
@@ -58,7 +61,8 @@ final class Offer extends Schema
 					type: FieldValueType::Text,
 					google: Importance::Required,
 					schemaorg: Importance::Recommended,
-					placement: FieldPlacement::Primary
+					placement: FieldPlacement::Primary,
+					enumeration: Currency::class
 				),
 				new SchemaField(
 					key: 'availability',
@@ -66,7 +70,8 @@ final class Offer extends Schema
 					type: FieldValueType::Url,
 					google: Importance::Recommended,
 					schemaorg: Importance::Optional,
-					placement: FieldPlacement::Primary
+					placement: FieldPlacement::Primary,
+					enumeration: ItemAvailability::class
 				),
 				new SchemaField(
 					key: 'url',
@@ -117,12 +122,13 @@ final class Offer extends Schema
 			'priceCurrency' => \XeniosSEO\Schema\ValueObjects\SchemaCurrency::fromMixed($data['priceCurrency'])->value(),
 		];
 
-		foreach (['availability', 'url'] as $key) {
-			$value = $this->cleanText($data[$key] ?? '');
-
-			if ($value !== '') {
-				$node[$key] = $value;
-			}
+		$availability = EnumValue::normalize(ItemAvailability::class, $data['availability'] ?? null);
+		if ($availability !== null) {
+			$node['availability'] = $availability;
+		}
+		$url = $this->cleanText($data['url'] ?? '');
+		if ($url !== '') {
+			$node['url'] = $url;
 		}
 
 		if (! empty($data['seller']) && is_array($data['seller'])) {

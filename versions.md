@@ -1,5 +1,22 @@
 # Xenios SEO versions
 
+## 1.1.3 — full-width schema editor, static media and enum choices
+
+- Remove the schema editor width cap. Use the native WordPress Media Library for all static image and image-list fields, retaining manual URLs and attachment IDs. Single selection replaces the value; multiple selection appends distinct IDs. Media scripts are enqueued only on schema editor screens, never by the frontend or schema list.
+- Add reusable blueprint-level backed-enum declarations. Offer availability exposes all 12 Schema.org ItemAvailability members (v30.1); price currency uses the existing Currency enum. Dynamic sources remain available, and valid short names/legacy HTTP availability URIs normalize to canonical HTTPS URIs. Invalid optional availability is omitted. Existing saved configuration is preserved; no database changes.
+- Extend PHP, JavaScript, packaging and WordPress integration regression coverage for media IDs, enum choices and normalization, editor asset loading and local overrides.
+
+Verification: 161 existing PHP checks, 130 schema checks, both Node editor suites, syntax and package checks pass locally. Chromium fixtures using actual schema blueprints passed full-width and responsive layout, enum selection and simulated media selection. The actual WordPress Media Library, real Docker integration and live ACF verification remain pending.
+
+## 1.1.2 — compact schema mapping editor
+
+- Replace vertically expanded property forms with ACF-style tables showing property, source, value and actions. Add nested object/list tables with repeater context, clear source labels and live summaries.
+- Collapse existing properties and advanced settings by default; open newly mapped properties. Preserve independent expansion state through edits and manual list item removal. Responsive layout for narrow admin screens.
+- Apply the same editor to central and local mappings. No mapping format, database, renderer or automatic relationship changes.
+- Extend JavaScript smoke coverage for compact rows, live summaries, unchanged payloads and expansion state.
+
+Verification: 161 existing PHP checks, 84 schema checks, both Node suites and packaging/syntax checks pass locally. Standalone Chromium fixtures using actual FAQPage and Product blueprints passed interactions and width checks at 1180, 800 and 430 px. Docker and live WordPress/ACF admin verification pending.
+
 ## 1.1.1 — schema mapping administration
 
 - Replace the central accordion with a native-style mapping list, dedicated add/edit screens and a POST-backed delete confirmation. Show mapping name, schema type, scope, enabled status and mapped top-level property count.
