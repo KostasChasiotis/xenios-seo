@@ -1,6 +1,41 @@
 # Xenios SEO versions
 
-## 1.0.1 — proposed maintenance release
+## 1.0.4 — posts index SEO
+
+- Support both native WordPress Reading modes: an assigned posts page and a homepage showing latest posts.
+- Reuse the assigned page's four SEO fields, automatic title/description fallbacks and featured image. Derive the latest-posts homepage title and description from site name and tagline, using the global social image and core robots defaults.
+- Emit one canonical for non-singular posts indexes, with self-canonical pagination, distinct titles and page-one-only canonical overrides. Preserve noindex across the assigned index pages, site-wide restrictions and SEO conflicts.
+- Exclude protected/non-public assigned pages, previews and unsupported queries. Never inherit metadata from a loop post. Support plain, pretty and index-permalink homepage pagination.
+- No new metadata keys, options, tables, dependencies or background jobs. Extend unit and real WordPress integration tests.
+
+Verification: 161 PHP unit checks, Gutenberg smoke, syntax and package checks passed locally. Docker integration and browser verification pending.
+
+## 1.0.3 — verified baseline (taxonomy SEO)
+
+- Support categories, tags and publicly viewable public custom taxonomies, including those registered late.
+- Reuse the four existing SEO keys in native WordPress term metadata. No new tables or settings; no separate term image.
+- Reuse the Classic Editor controls on existing term edit screens, with a term-specific nonce and capability checks. Empty/disabled values delete rows; no automatic data is stored. No term REST fields or creation-form controls are added.
+- Generate title and description fallbacks from term name and stored description; social previews use the site-wide fallback image.
+- Emit canonical on term archives only (core handles singulars). Overrides apply on page one; paginated archives are self-canonical with a distinct title. Preserve existing robots directives and known SEO conflicts.
+- Extend unit and integration coverage for term registration, edit controls, permission checks, clearing, HTTP archives, pagination and uninstall.
+
+- Fix integration metadata assertions to compare decoded HTML attributes, including equivalent numeric/named URL entities, instead of comparing serialized markup. Split custom category social assertions for precise diagnostics and add parser regressions. No production changes.
+
+Verification: 114 PHP unit checks, Gutenberg smoke, syntax and package checks passed locally. Full Docker suite passed after the test-only HTML parser correction (user-confirmed November 27, 2026). Manual browser verification not recorded.
+
+## 1.0.2 — verified baseline
+
+- Add optional canonical override and noindex controls in Classic Editor and Gutenberg.
+- Store the values in two optional post-meta keys, with no new tables or options.
+- Use WordPress canonical and robots filters; preserve existing defaults, indexing restrictions and redirect behavior.
+- Keep canonical and robots overrides subject to the existing public-singular and SEO-conflict guards.
+- Extend unit, editor and integration coverage for sanitization, permissions, persistence, clearing and HTML output.
+
+- Correct HTTP robots assertions to parse native WordPress single-quoted HTML using `WP_HTML_Tag_Processor`, validate exact directives, reject missing/duplicate tags, and add parser regression coverage. No production changes.
+
+Verification: 76 local PHP checks, Node smoke and packaging checks passed. First Docker run: 75/77 integration checks passed; two robots assertions used an incorrect quoting assumption. Corrected full Docker suite passed (user-confirmed November 27, 2026). Manual browser verification not recorded.
+
+## 1.0.1 — verified baseline
 
 Repository and release infrastructure:
 - Add isolated Docker WordPress/MariaDB test stack based on Xenios Reservations.
@@ -18,7 +53,7 @@ Runtime:
 - Keep core WordPress canonical and robots handling intact.
 - Avoid duplicate metabox/sidebar controls; improve live placeholder/counters, atomic Gutenberg clear, classic metadata saving and media picker safety.
 
-Verification: PHP and Node local checks plus package validation passed during preparation. Full Docker integration and browser verification are required before publication.
+Verification: PHP and Node local checks and full Docker test suite passed (user-confirmed November 27, 2026). Manual browser verification not recorded.
 
 ## 1.0.0 — existing baseline
 

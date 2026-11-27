@@ -2,7 +2,7 @@
 if (! defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
-// Leave postmeta intact; only remove options we still use
+// Preserve user-authored post and term metadata; remove only plugin options
 delete_option('xseo_default_thumbnail_id');
 
 delete_option('xseo_default_description');

@@ -40,6 +40,26 @@ function query_post($id) {
     $GLOBALS['wp_query'] = new WP_Query($args);
     $GLOBALS['wp_the_query'] = $GLOBALS['wp_query'];
 }
+function term_fixture($name, $taxonomy, $args = []) {
+    $result = wp_insert_term($name, $taxonomy, $args);
+    if (is_wp_error($result)) { throw new RuntimeException($result->get_error_message()); }
+    return (int) $result['term_id'];
+}
+function query_term($id, $taxonomy, $paged = 1) {
+    $GLOBALS['wp_query'] = new WP_Query(['tax_query' => [['taxonomy' => $taxonomy, 'field' => 'term_id', 'terms' => [$id]]], 'paged' => $paged]);
+    $GLOBALS['wp_the_query'] = $GLOBALS['wp_query'];
+}
+function canonical_tags($html): array {
+    $tags = [];
+    $processor = new WP_HTML_Tag_Processor($html);
+    while ($processor->next_tag('LINK')) {
+        $rel = $processor->get_attribute('rel');
+        if (is_string($rel) && strcasecmp(trim($rel), 'canonical') === 0) {
+            $tags[] = $processor->get_attribute('href');
+        }
+    }
+    return $tags;
+}
 function plugin_head() { ob_start(); Frontend::render_head_meta(); return ob_get_clean(); }
 function image_fixture($name) {
     $upload = wp_upload_bits($name . '.png', null, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX2sAAAAASUVORK5CYII='));
@@ -51,8 +71,34 @@ function image_fixture($name) {
     update_post_meta($id, '_wp_attachment_image_alt', $name . ' alt');
     return $id;
 }
-function contains_meta($html, $attribute, $name, $value) {
-    return strpos($html, '<meta ' . $attribute . '="' . $name . '" content="' . esc_attr($value) . '"') !== false;
+/** Compare decoded HTML attributes, not the serialization chosen by esc_url/esc_attr. */
+function meta_values($html, $attribute, $name): array {
+    $values = [];
+    $processor = new WP_HTML_Tag_Processor($html);
+    while ($processor->next_tag('META')) {
+        if ($processor->get_attribute($attribute) === $name) {
+            $values[] = $processor->get_attribute('content');
+        }
+    }
+    return $values;
+}
+function contains_meta($html, $attribute, $name, $value): bool {
+    return in_array($value, meta_values($html, $attribute, $name), true);
+}
+/** Read robots directives from HTML, regardless of quoting or attribute order. */
+function robots_tags($html): array {
+    $tags = [];
+    $processor = new WP_HTML_Tag_Processor($html);
+    while ($processor->next_tag('META')) {
+        $name = $processor->get_attribute('name');
+        if (! is_string($name) || strcasecmp(trim($name), 'robots') !== 0) {
+            continue;
+        }
+        $content = $processor->get_attribute('content');
+        $directives = is_string($content) ? array_map('trim', explode(',', strtolower($content))) : [];
+        $tags[] = array_values(array_filter($directives, static function ($value) { return $value !== ''; }));
+    }
+    return $tags;
 }
 function http_head($url) {
     $response = wp_remote_get($url, ['timeout' => 25]);
@@ -68,8 +114,8 @@ if (! $admin) { throw new RuntimeException('Bootstrap admin missing.'); }
 wp_set_current_user($admin->ID);
 update_option('blogname', 'Xenios Test');
 $registered = get_registered_meta_keys('post');
-$t->check(isset($registered[Meta::KEY_TITLE], $registered[Meta::KEY_DESCRIPTION]), 'Both SEO fields registered with WordPress');
-$t->check($registered[Meta::KEY_TITLE]['show_in_rest'] && $registered[Meta::KEY_DESCRIPTION]['show_in_rest'], 'SEO fields REST-enabled');
+$t->check(isset($registered[Meta::KEY_TITLE], $registered[Meta::KEY_DESCRIPTION], $registered[Meta::KEY_CANONICAL], $registered[Meta::KEY_NOINDEX]), 'All four SEO fields registered with WordPress');
+$t->check($registered[Meta::KEY_TITLE]['show_in_rest'] && $registered[Meta::KEY_DESCRIPTION]['show_in_rest'] && $registered[Meta::KEY_CANONICAL]['show_in_rest'] && $registered[Meta::KEY_NOINDEX]['show_in_rest'], 'SEO fields REST-enabled');
 $t->check(! array_key_exists('_xseo_thumbnail_id', $registered), 'No separate thumbnail meta registered');
 $t->check(! in_array(Meta::OPTION_THUMBNAIL, array_keys(wp_load_alloptions()), true), 'Fallback option not autoloaded after activation');
 $t->same(false, get_option('xseo_default_description'), 'Unused description option not created');
@@ -79,6 +125,9 @@ $fixture_id = fixture(['post_title' => 'Post & test', 'post_excerpt' => 'Manual 
 query_post($fixture_id);
 $t->same('Post &amp; test - Xenios Test', wp_get_document_title(), 'Default WordPress title override');
 $t->check(! metadata_exists('post', $fixture_id, Meta::KEY_TITLE), 'Computed title not persisted');
+$t->check(! metadata_exists('post', $fixture_id, Meta::KEY_CANONICAL) && ! metadata_exists('post', $fixture_id, Meta::KEY_NOINDEX), 'Canonical and noindex defaults not persisted');
+$t->same(get_permalink($fixture_id), wp_get_canonical_url($fixture_id), 'Default canonical remains WordPress permalink');
+$t->same(['max-image-preview' => 'large'], Frontend::filter_robots(['max-image-preview' => 'large']), 'Default noindex leaves robots unchanged');
 $t->check(contains_meta(plugin_head(), 'name', 'description', 'Manual excerpt'), 'Manual excerpt fallback');
 wp_update_post(['ID' => $fixture_id, 'post_excerpt' => '']);
 query_post($fixture_id);
@@ -108,9 +157,24 @@ Admin::save_metabox($fixture_id, get_post($fixture_id));
 $t->check(! metadata_exists('post', $fixture_id, Meta::KEY_TITLE) && ! metadata_exists('post', $fixture_id, Meta::KEY_DESCRIPTION), 'Clearing classic values deletes rows');
 $_POST = [];
 
+// Classic canonical and noindex save/reset; no default rows are added.
+$canonical_override = 'https://example.test/preferred/?a=1&b=2';
+$_POST = ['xseo_meta_nonce' => wp_create_nonce('xseo_meta_save'), 'xseo_canonical' => $canonical_override, 'xseo_noindex' => '1'];
+Admin::save_metabox($fixture_id, get_post($fixture_id));
+$t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'Classic canonical override stored');
+$t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'Classic noindex stored');
+$_POST = ['xseo_meta_nonce' => 'invalid', 'xseo_canonical' => 'https://invalid.example/', 'xseo_noindex' => '0'];
+Admin::save_metabox($fixture_id, get_post($fixture_id));
+$t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'Invalid nonce cannot change canonical');
+$t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'Invalid nonce cannot change noindex');
+$_POST = ['xseo_meta_nonce' => wp_create_nonce('xseo_meta_save'), 'xseo_canonical' => 'javascript:alert(1)', 'xseo_noindex' => '0'];
+Admin::save_metabox($fixture_id, get_post($fixture_id));
+$t->check(! metadata_exists('post', $fixture_id, Meta::KEY_CANONICAL) && ! metadata_exists('post', $fixture_id, Meta::KEY_NOINDEX), 'Invalid canonical and disabled noindex do not leave Classic rows');
+$_POST = [];
+
 // Exercise WordPress's real REST controller, as used by Gutenberg.
 $request = new WP_REST_Request('POST', '/wp/v2/posts/' . $fixture_id);
-$request->set_body_params(['meta' => [Meta::KEY_TITLE => '<b>REST Title</b>', Meta::KEY_DESCRIPTION => 'REST description']]);
+$request->set_body_params(['meta' => [Meta::KEY_TITLE => '<b>REST Title</b>', Meta::KEY_DESCRIPTION => 'REST description', Meta::KEY_CANONICAL => $canonical_override, Meta::KEY_NOINDEX => true]]);
 $response = rest_do_request($request);
 $t->same(200, $response->get_status(), 'REST metadata update succeeds');
 $response_data = $response->get_data();
@@ -119,17 +183,23 @@ $t->same('REST Title', $response_data['meta'][Meta::KEY_TITLE] ?? null, 'REST re
 $t->same('REST description', $response_data['meta'][Meta::KEY_DESCRIPTION] ?? null, 'REST response returns description');
 $t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'REST title sanitized and stored');
 $t->same('REST description', get_post_meta($fixture_id, Meta::KEY_DESCRIPTION, true), 'REST description stored');
+$t->same($canonical_override, $response_data['meta'][Meta::KEY_CANONICAL] ?? null, 'REST response returns canonical');
+$t->same(true, $response_data['meta'][Meta::KEY_NOINDEX] ?? null, 'REST response returns boolean noindex');
+$t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'REST canonical persisted');
+$t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'REST noindex persisted');
 $subscriber = wp_insert_user(['user_login' => 'xseo-subscriber', 'user_pass' => wp_generate_password(), 'role' => 'subscriber']);
 if (is_wp_error($subscriber)) { throw new RuntimeException($subscriber->get_error_message()); }
 wp_set_current_user($subscriber);
-$_POST = ['xseo_meta_nonce' => wp_create_nonce('xseo_meta_save'), 'xseo_title' => 'Unauthorized'];
+$_POST = ['xseo_meta_nonce' => wp_create_nonce('xseo_meta_save'), 'xseo_title' => 'Unauthorized', 'xseo_canonical' => '', 'xseo_noindex' => '0'];
 Admin::save_metabox($fixture_id, get_post($fixture_id));
 $t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Classic edit capability enforced');
 $_POST = [];
 $request = new WP_REST_Request('POST', '/wp/v2/posts/' . $fixture_id);
-$request->set_body_params(['meta' => [Meta::KEY_TITLE => 'Unauthorized']]);
+$request->set_body_params(['meta' => [Meta::KEY_TITLE => 'Unauthorized', Meta::KEY_CANONICAL => '', Meta::KEY_NOINDEX => false]]);
 $t->check(rest_do_request($request)->get_status() >= 400, 'REST edit denied to subscriber');
 $t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Unauthorized REST request did not change title');
+$t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'Unauthorized changes cannot clear canonical');
+$t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'Unauthorized changes cannot clear noindex');
 wp_set_current_user($admin->ID);
 
 // Media library option, featured image and fallback behavior.
@@ -156,15 +226,49 @@ ob_start(); Admin::field_default_thumbnail(); $settings = ob_get_clean();
 $t->check(strpos($settings, 'type="hidden" id="xseo_default_thumbnail_id"') !== false && strpos($settings, 'wp.media(') !== false, 'Native media picker retains hidden attachment ID');
 ob_start(); Admin::render_metabox(get_post($fixture_id)); $metabox = ob_get_clean();
 $t->check(strpos($metabox, 'id="xseo_use_placeholder"') !== false && strpos($metabox, 'xseo_title_counter') !== false && strpos($metabox, 'xseo_desc_counter') !== false, 'Classic UI contains placeholder button and counters');
+$t->check(strpos($metabox, 'id="xseo_canonical"') !== false && strpos($metabox, 'id="xseo_noindex"') !== false, 'Classic UI contains canonical and noindex controls');
 $t->check(strpos($metabox, 'xseo_thumbnail_id') === false, 'No redundant classic image field');
+
+// Guard the test parser itself against the native core format and variations.
+// A URL may use numeric entities (esc_url) or named entities (esc_attr).
+$parser_url = 'https://example.test/preferred/?a=1&b=2';
+$t->same([$parser_url], meta_values('<meta property="og:url" content="' . esc_url($parser_url) . '">', 'property', 'og:url'), 'Meta parser decodes numeric URL entities');
+$t->same([$parser_url], meta_values('<meta property="og:url" content="' . esc_attr($parser_url) . '">', 'property', 'og:url'), 'Meta parser decodes named URL entities');
+$t->same(['A & B'], meta_values("<meta content='A &amp; B' name='twitter:title'>", 'name', 'twitter:title'), 'Meta parser accepts single quotes and reordered attributes');
+$t->check(! contains_meta('<meta property="og:url" content="https://example.test/preferred/?a=1&amp;b=20">', 'property', 'og:url', $parser_url), 'Meta parser rejects incorrect URL rather than partial matching');
+$t->same([], meta_values('<meta name="description" content="Other field">', 'property', 'og:url'), 'Meta parser detects missing tag');
+$t->same(['First', 'Second'], meta_values('<meta name="twitter:title" content="First"><meta name="twitter:title" content="Second">', 'name', 'twitter:title'), 'Meta parser exposes duplicate tags');
+
+$t->same([['max-image-preview:large', 'noindex']], robots_tags("<meta name='robots' content='max-image-preview:large, noindex' />"), 'Robots parser accepts native WordPress single quotes');
+$t->same([['noindex', 'nofollow']], robots_tags('<meta content="NOINDEX, nofollow" name="ROBOTS">'), 'Robots parser accepts reordered double-quoted attributes');
+$t->same([['max-image-preview:large']], robots_tags('<meta name="description" content="noindex"><meta name="robots" content="max-image-preview:large">'), 'Robots parser ignores other metadata');
+$t->same([], robots_tags('<meta name="description" content="noindex">'), 'Robots parser detects missing tag');
+$t->same([['noindex'], ['index']], robots_tags("<meta name='robots' content='noindex'><meta name='robots' content='index'>"), 'Robots parser detects duplicate tags');
 
 // Public requests exercise the real theme, WordPress head hooks and core SEO tags.
 $http = http_head(get_permalink($fixture_id));
 $t->check(strpos($http, '<title>REST Title</title>') !== false, 'HTTP page emits custom document title');
 $t->same(1, preg_match_all('~<meta\s+name=[\'"]description[\'"]~i', $http), 'HTTP page contains exactly one description');
 $t->same(1, preg_match_all('~<link\s+rel=[\'"]canonical[\'"]~i', $http), 'WordPress provides exactly one canonical link');
-$t->same(1, preg_match_all('~<meta\s+name=[\'"]robots[\'"]~i', $http), 'WordPress provides exactly one robots tag');
+$robots = robots_tags($http);
+$t->same(1, count($robots), 'WordPress provides exactly one robots tag');
 $t->check(contains_meta($http, 'property', 'og:image', wp_get_attachment_image_url($featured, 'full')), 'HTTP page uses featured image');
+$t->check(strpos($http, '<link rel="canonical" href="' . esc_url($canonical_override) . '"') !== false, 'HTTP page uses custom canonical via core hook');
+$t->same([$canonical_override], meta_values($http, 'property', 'og:url'), 'HTTP OG URL matches custom canonical');
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true), 'HTTP robots contains noindex');
+// Clearing through REST must restore defaults and not require a redirect.
+$request = new WP_REST_Request('POST', '/wp/v2/posts/' . $fixture_id);
+$request->set_body_params(['meta' => [Meta::KEY_CANONICAL => '', Meta::KEY_NOINDEX => false]]);
+$t->same(200, rest_do_request($request)->get_status(), 'REST resets canonical and noindex');
+$http = http_head(get_permalink($fixture_id));
+$t->check(strpos($http, '<link rel="canonical" href="' . esc_url(get_permalink($fixture_id)) . '"') !== false, 'HTTP canonical reset to core permalink');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && ! in_array('noindex', $robots[0], true) && in_array('max-image-preview:large', $robots[0], true), 'HTTP noindex removed after clearing');
+update_option('blog_public', '0');
+$http = http_head(get_permalink($fixture_id));
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true) && in_array('nofollow', $robots[0], true), 'Site-wide discourage indexing remains effective');
+update_option('blog_public', '1');
 $home_page_id = fixture(['post_type' => 'page', 'post_title' => 'Home fixture', 'post_content' => 'Home text']);
 update_option('show_on_front', 'page');
 update_option('page_on_front', $home_page_id);
@@ -176,6 +280,226 @@ update_post_meta($protected, Meta::KEY_DESCRIPTION, 'Confidential SEO descriptio
 $http = http_head(get_permalink($protected));
 $t->check(strpos($http, 'Confidential SEO description') === false && strpos($http, 'Private text') === false && strpos($http, 'property="og:title"') === false, 'Protected content never exposed in SEO head');
 
+// Taxonomy metadata: native edit form, permissions, storage and real HTTP archives.
+// CLI does not run Admin::init automatically; register its hooks explicitly here.
+Admin::init();
+$term_keys = [Meta::KEY_TITLE, Meta::KEY_DESCRIPTION, Meta::KEY_CANONICAL, Meta::KEY_NOINDEX];
+foreach (['category', 'post_tag'] as $taxonomy_name) {
+    $term_registration = get_registered_meta_keys('term', $taxonomy_name);
+    $t->same($term_keys, array_values(array_intersect($term_keys, array_keys($term_registration))), 'All four term keys registered for ' . $taxonomy_name);
+}
+register_taxonomy('xseo_destination', ['post'], ['public' => true, 'show_ui' => true, 'rewrite' => ['slug' => 'destination']]);
+register_taxonomy('xseo_hidden', ['post'], ['public' => false, 'show_ui' => true]);
+register_taxonomy('xseo_nonqueryable', ['post'], ['public' => true, 'publicly_queryable' => false]);
+$t->same($term_keys, array_values(array_intersect($term_keys, array_keys(get_registered_meta_keys('term', 'xseo_destination')))), 'Late-registered public custom taxonomy has all four SEO fields');
+$t->check(! isset(get_registered_meta_keys('term', 'xseo_hidden')[Meta::KEY_TITLE]), 'Private taxonomy metadata not registered');
+$t->check(! isset(get_registered_meta_keys('term', 'xseo_nonqueryable')[Meta::KEY_TITLE]), 'Non-queryable taxonomy metadata not registered');
+$category_id = term_fixture('SEO category', 'category', ['description' => 'Category description &amp; details.']);
+$tag_id = term_fixture('SEO tag', 'post_tag');
+$destination_id = term_fixture('SEO destination', 'xseo_destination', ['description' => 'Destination description']);
+$hidden_id = term_fixture('SEO hidden', 'xseo_hidden');
+wp_set_object_terms($fixture_id, [$category_id], 'category');
+wp_set_object_terms($fixture_id, [$tag_id], 'post_tag');
+wp_set_object_terms($fixture_id, [$destination_id], 'xseo_destination');
+$category_url = get_term_link($category_id, 'category');
+$tag_url = get_term_link($tag_id, 'post_tag');
+if (is_wp_error($category_url) || is_wp_error($tag_url)) { throw new RuntimeException('Unable to obtain term URLs'); }
+foreach ($term_keys as $key) {
+    $t->check(! metadata_exists('term', $category_id, $key), 'New term has no stored ' . $key);
+}
+Admin::register_term_editor((object) ['base' => 'term', 'taxonomy' => 'category']);
+$t->check(has_action('category_edit_form_fields', [Admin::class, 'render_term_fields']) !== false, 'Category edit screen registers SEO fields');
+Admin::register_term_editor((object) ['base' => 'term', 'taxonomy' => 'xseo_destination']);
+$t->check(has_action('xseo_destination_edit_form_fields', [Admin::class, 'render_term_fields']) !== false, 'Custom taxonomy editor registers SEO fields');
+Admin::register_term_editor((object) ['base' => 'term', 'taxonomy' => 'xseo_hidden']);
+$t->same(false, has_action('xseo_hidden_edit_form_fields', [Admin::class, 'render_term_fields']), 'Private taxonomy editor has no SEO fields');
+ob_start(); do_action('category_edit_form_fields', get_term($category_id, 'category')); $term_ui = ob_get_clean();
+$t->check(strpos($term_ui, 'SEO category - Xenios Test') !== false && strpos($term_ui, 'id="xseo_use_placeholder"') !== false && strpos($term_ui, 'xseo_title_counter') !== false && strpos($term_ui, 'xseo_desc_counter') !== false, 'Term editor renders placeholder and counters');
+$t->check(strpos($term_ui, 'name="xseo_term_nonce"') !== false && strpos($term_ui, 'id="xseo_canonical"') !== false && strpos($term_ui, 'id="xseo_noindex"') !== false, 'Term editor renders canonical, noindex and term nonce');
+$t->check(strpos($term_ui, 'xseo_thumbnail_id') === false, 'No separate term image field');
+$http = http_head($category_url);
+$t->check(strpos($http, '<title>SEO category - Xenios Test</title>') !== false, 'Category HTTP default title');
+$t->check(contains_meta($http, 'name', 'description', 'Category description & details.'), 'Category HTTP description fallback');
+$t->same([$category_url], canonical_tags($http), 'Exactly one default category canonical');
+$t->check(contains_meta($http, 'property', 'og:url', $category_url) && contains_meta($http, 'property', 'og:type', 'website'), 'Category OG URL and type');
+$t->check(contains_meta($http, 'property', 'og:image', wp_get_attachment_image_url($default, 'full')), 'Category uses global fallback, not featured loop post');
+$http = http_head($tag_url);
+$t->check(strpos($http, '<title>SEO tag - Xenios Test</title>') !== false, 'Tag HTTP default title');
+$t->same([$tag_url], canonical_tags($http), 'Exactly one default tag canonical');
+$t->same(0, preg_match_all('~<meta\s+name=[\'"]description[\'"]~i', $http), 'Empty tag description omitted');
+query_term($destination_id, 'xseo_destination');
+$t->same('SEO destination - Xenios Test', wp_get_document_title(), 'Public custom taxonomy title');
+$t->check(contains_meta(plugin_head(), 'name', 'description', 'Destination description'), 'Custom taxonomy description fallback');
+query_term($hidden_id, 'xseo_hidden');
+$t->same('', plugin_head(), 'Private custom taxonomy head suppressed');
+
+$term_override = 'https://example.test/preferred/?a=1&b=2';
+$_POST = wp_slash(['xseo_term_nonce' => wp_create_nonce('xseo_term_save_' . $category_id), 'xseo_title' => ' <b>Custom category</b> ', 'xseo_description' => 'A \ category description.', 'xseo_canonical' => $term_override, 'xseo_noindex' => '1']);
+$updated_term = wp_update_term($category_id, 'category', ['description' => 'Category description &amp; details.']);
+if (is_wp_error($updated_term)) { throw new RuntimeException($updated_term->get_error_message()); }
+$_POST = [];
+$t->same('Custom category', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Native term save hook sanitizes and stores title');
+$t->same('A \ category description.', get_term_meta($category_id, Meta::KEY_DESCRIPTION, true), 'Term save preserves literal backslash');
+$t->same($term_override, get_term_meta($category_id, Meta::KEY_CANONICAL, true), 'Term canonical persisted');
+$t->check(Meta::sanitize_noindex(get_term_meta($category_id, Meta::KEY_NOINDEX, true)), 'Term noindex persisted');
+$t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Term save does not change post metadata');
+$_POST = ['xseo_term_nonce' => 'invalid', 'xseo_title' => 'Invalid'];
+Admin::save_term($category_id, 0, 'category');
+$t->same('Custom category', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Invalid term nonce rejected');
+$_POST = ['xseo_term_nonce' => wp_create_nonce('xseo_term_save_' . $tag_id), 'xseo_title' => 'Wrong term'];
+Admin::save_term($category_id, 0, 'category');
+$t->same('Custom category', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Nonce bound to specific term');
+$_POST = ['xseo_term_nonce' => wp_create_nonce('xseo_term_save_' . $category_id), 'xseo_title' => ['bad']];
+Admin::save_term($category_id, 0, 'category');
+$t->same('Custom category', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Malformed term input ignored');
+wp_set_current_user($subscriber);
+$_POST = ['xseo_term_nonce' => wp_create_nonce('xseo_term_save_' . $category_id), 'xseo_title' => 'Unauthorized', 'xseo_canonical' => '', 'xseo_noindex' => '0'];
+Admin::save_term($category_id, 0, 'category');
+$t->same('Custom category', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Term edit capability enforced');
+$t->same($term_override, get_term_meta($category_id, Meta::KEY_CANONICAL, true), 'Unauthorized term editor cannot clear canonical');
+$t->check(Meta::sanitize_noindex(get_term_meta($category_id, Meta::KEY_NOINDEX, true)), 'Unauthorized term editor cannot clear noindex');
+wp_set_current_user($admin->ID);
+$_POST = [];
+$http = http_head($category_url);
+$t->check(strpos($http, '<title>Custom category</title>') !== false && contains_meta($http, 'name', 'description', 'A \ category description.'), 'Category HTTP custom title and description');
+$t->same([$term_override], canonical_tags($http), 'Category HTTP canonical override');
+$t->same([$term_override], meta_values($http, 'property', 'og:url'), 'Category HTTP OG URL matches custom canonical');
+$t->same(['Custom category'], meta_values($http, 'property', 'og:title'), 'Category HTTP OG title reflects custom value');
+$t->same(['Custom category'], meta_values($http, 'name', 'twitter:title'), 'Category HTTP Twitter title reflects custom value');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true), 'Category HTTP noindex via native robots tag');
+// Exercise real archive pagination with enough assigned posts for a second page.
+$old_posts_per_page = get_option('posts_per_page');
+update_option('posts_per_page', 1);
+$second_id = fixture(['post_title' => 'Another term fixture']);
+wp_set_object_terms($second_id, [$category_id], 'category');
+global $wp_rewrite;
+$page_two_url = user_trailingslashit(rtrim($category_url, '/') . '/' . $wp_rewrite->pagination_base . '/2', 'paged');
+$http = http_head(add_query_arg('utm_source', 'test', $page_two_url));
+$t->same([$page_two_url], canonical_tags($http), 'Paginated category self-canonical excludes tracking query and page-one override');
+$t->check(strpos($http, '<title>Custom category - Page 2</title>') !== false, 'Paginated archive has distinct title');
+$t->check(contains_meta($http, 'property', 'og:url', $page_two_url), 'Paginated OG URL follows canonical');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true), 'Term noindex applies to page two');
+update_option('posts_per_page', $old_posts_per_page);
+// Clear all four fields through the native term edit form; no empty metadata rows.
+$_POST = ['xseo_term_nonce' => wp_create_nonce('xseo_term_save_' . $category_id), 'xseo_title' => '', 'xseo_description' => '', 'xseo_canonical' => 'javascript:alert(1)', 'xseo_noindex' => '0'];
+Admin::save_term($category_id, 0, 'category');
+$_POST = [];
+foreach ($term_keys as $key) {
+    $t->check(! metadata_exists('term', $category_id, $key), 'Cleared term row removed: ' . $key);
+}
+$http = http_head($category_url);
+$t->same([$category_url], canonical_tags($http), 'Category canonical restored after clearing');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && ! in_array('noindex', $robots[0], true), 'Cleared term noindex restores core directives');
+update_option('blog_public', '0');
+$robots = robots_tags(http_head($category_url));
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true) && in_array('nofollow', $robots[0], true), 'Site-wide indexing restriction retained on taxonomy');
+update_option('blog_public', '1');
+// Save values for conflict and uninstall tests, and demonstrate core term deletion cleanup.
+update_term_meta($category_id, Meta::KEY_TITLE, 'Preserved term SEO');
+update_term_meta($category_id, Meta::KEY_CANONICAL, $term_override);
+update_term_meta($category_id, Meta::KEY_NOINDEX, true);
+update_term_meta($tag_id, Meta::KEY_DESCRIPTION, 'Deleted term SEO');
+wp_delete_term($tag_id, 'post_tag');
+$t->check(! metadata_exists('term', $tag_id, Meta::KEY_DESCRIPTION), 'WordPress deletes SEO metadata when deleting a term');
+
+// Posts index: both Reading configurations, real HTTP metadata and pagination.
+$old_tagline = get_option('blogdescription');
+$old_posts_page = get_option('page_for_posts');
+$posts_page_id = fixture(['post_type' => 'page', 'post_title' => 'Posts index fixture', 'post_excerpt' => 'Posts index excerpt', 'post_content' => 'Posts index content']);
+update_option('page_for_posts', $posts_page_id);
+$posts_page_url = get_permalink($posts_page_id);
+query_post($posts_page_id);
+$t->check(is_home() && ! is_singular(), 'Assigned posts page is a non-singular home query');
+$t->same($posts_page_id, get_queried_object_id(), 'Queried object is the assigned posts page');
+$t->same('Posts index fixture - Xenios Test', wp_get_document_title(), 'Posts index title derives from assigned page');
+$http = http_head($posts_page_url);
+$t->check(strpos($http, '<title>Posts index fixture - Xenios Test</title>') !== false, 'Posts page HTTP default title');
+$t->same(['Posts index excerpt'], meta_values($http, 'name', 'description'), 'Posts page HTTP description fallback');
+$t->same([$posts_page_url], canonical_tags($http), 'Posts page HTTP exactly one default canonical');
+$t->same([$posts_page_url], meta_values($http, 'property', 'og:url'), 'Posts page default OG URL');
+$t->same(['website'], meta_values($http, 'property', 'og:type'), 'Posts page social type website');
+$t->same([wp_get_attachment_image_url($default, 'full')], meta_values($http, 'property', 'og:image'), 'Posts page uses global fallback instead of loop image');
+foreach ($term_keys as $key) {
+    $t->check(! metadata_exists('post', $posts_page_id, $key), 'Posts page defaults not stored: ' . $key);
+}
+set_post_thumbnail($posts_page_id, $featured);
+// Use the normal post REST metadata API, with no additional fields or routes.
+$posts_override = 'https://example.test/blog/?a=1&b=2';
+$request = new WP_REST_Request('POST', '/wp/v2/pages/' . $posts_page_id);
+$request->set_body_params(['meta' => [Meta::KEY_TITLE => 'Custom blog title', Meta::KEY_DESCRIPTION => 'Custom blog description', Meta::KEY_CANONICAL => $posts_override, Meta::KEY_NOINDEX => true]]);
+$t->same(200, rest_do_request($request)->get_status(), 'Posts page uses existing REST metadata controls');
+$http = http_head($posts_page_url);
+$t->check(strpos($http, '<title>Custom blog title</title>') !== false, 'Posts page HTTP custom title');
+$t->same(['Custom blog description'], meta_values($http, 'name', 'description'), 'Posts page HTTP custom description');
+$t->same([$posts_override], canonical_tags($http), 'Posts page HTTP custom canonical');
+$t->same([$posts_override], meta_values($http, 'property', 'og:url'), 'Posts page HTTP OG URL follows override');
+$t->same(['Custom blog title'], meta_values($http, 'name', 'twitter:title'), 'Posts page HTTP Twitter title');
+$t->same(['Custom blog description'], meta_values($http, 'name', 'twitter:description'), 'Posts page HTTP Twitter description');
+$t->same([wp_get_attachment_image_url($featured, 'full')], meta_values($http, 'property', 'og:image'), 'Posts page HTTP uses assigned featured image');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true), 'Posts page HTTP uses core noindex directive');
+update_option('posts_per_page', 1);
+$posts_page_two_url = user_trailingslashit(rtrim($posts_page_url, '/') . '/' . $wp_rewrite->pagination_base . '/2', 'paged');
+$http = http_head(add_query_arg('utm_source', 'test', $posts_page_two_url));
+$t->same([$posts_page_two_url], canonical_tags($http), 'Paginated posts page excludes tracking and page-one override');
+$t->same([$posts_page_two_url], meta_values($http, 'property', 'og:url'), 'Paginated posts page social URL');
+$t->check(strpos($http, '<title>Custom blog title - Page 2</title>') !== false, 'Paginated posts page distinct title');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true), 'Posts page noindex applies to page two');
+// Protected assigned pages must not leak their metadata, even though the query is home.
+wp_update_post(['ID' => $posts_page_id, 'post_password' => 'secret']);
+query_post($posts_page_id);
+$t->same('', plugin_head(), 'Protected posts page head suppressed');
+$t->same('', Frontend::filter_document_title(''), 'Protected posts page title suppressed');
+$t->same(['nofollow' => true], Frontend::filter_robots(['nofollow' => true]), 'Protected posts page robots unchanged');
+wp_update_post(['ID' => $posts_page_id, 'post_password' => '']);
+// Switch to latest-posts mode while retaining the previously configured posts page.
+update_option('show_on_front', 'posts');
+update_option('blogdescription', 'Latest news & updates');
+$root_url = home_url('/');
+$http = http_head($root_url);
+$t->check(strpos($http, '<title>Xenios Test</title>') !== false, 'Latest-posts homepage HTTP uses site name only');
+$t->same(['Latest news & updates'], meta_values($http, 'name', 'description'), 'Latest-posts homepage uses tagline');
+$t->same([$root_url], canonical_tags($http), 'Latest-posts homepage exactly one canonical');
+$t->same([$root_url], meta_values($http, 'property', 'og:url'), 'Latest-posts homepage social URL');
+$t->same(['website'], meta_values($http, 'property', 'og:type'), 'Latest-posts homepage social type');
+$t->same([wp_get_attachment_image_url($default, 'full')], meta_values($http, 'property', 'og:image'), 'Latest-posts homepage ignores assigned page and loop images');
+$t->same(['Xenios Test'], meta_values($http, 'name', 'twitter:title'), 'Latest-posts homepage Twitter title');
+$t->same(['Latest news & updates'], meta_values($http, 'name', 'twitter:description'), 'Latest-posts homepage Twitter description');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && ! in_array('noindex', $robots[0], true), 'Latest-posts homepage ignores previously assigned page noindex');
+$root_two_url = user_trailingslashit(rtrim($root_url, '/') . '/' . $wp_rewrite->pagination_base . '/2', 'paged');
+$http = http_head(add_query_arg('utm_source', 'test', $root_two_url));
+$t->same([$root_two_url], canonical_tags($http), 'Latest-posts page two self-canonical excludes tracking');
+$t->same([$root_two_url], meta_values($http, 'property', 'og:url'), 'Latest-posts page two social URL');
+$t->check(strpos($http, '<title>Xenios Test - Page 2</title>') !== false, 'Latest-posts page two distinct title');
+update_option('blog_public', '0');
+$robots = robots_tags(http_head($root_url));
+$t->check(count($robots) === 1 && in_array('noindex', $robots[0], true) && in_array('nofollow', $robots[0], true), 'Latest-posts homepage preserves site-wide indexing restriction');
+update_option('blog_public', '1');
+update_option('blogdescription', '');
+$t->same([], meta_values(http_head($root_url), 'name', 'description'), 'Latest-posts homepage omits empty tagline');
+// Switch back: the existing page settings are still available and clear normally.
+update_option('show_on_front', 'page');
+$http = http_head($posts_page_url);
+$t->same([$posts_override], canonical_tags($http), 'Posts page metadata retained across Reading mode changes');
+$request = new WP_REST_Request('POST', '/wp/v2/pages/' . $posts_page_id);
+$request->set_body_params(['meta' => [Meta::KEY_TITLE => '', Meta::KEY_DESCRIPTION => '', Meta::KEY_CANONICAL => '', Meta::KEY_NOINDEX => false]]);
+$t->same(200, rest_do_request($request)->get_status(), 'Posts page resets existing fields via REST');
+$http = http_head($posts_page_url);
+$t->same([$posts_page_url], canonical_tags($http), 'Posts page reset restores canonical');
+$t->same(['Posts index excerpt'], meta_values($http, 'name', 'description'), 'Posts page reset restores description fallback');
+$robots = robots_tags($http);
+$t->check(count($robots) === 1 && ! in_array('noindex', $robots[0], true), 'Posts page reset restores robots defaults');
+update_option('posts_per_page', $old_posts_per_page);
+update_option('blogdescription', $old_tagline);
+$http = http_head($root_url);
+$t->check(strpos($http, '<title>Home fixture - Xenios Test</title>') !== false, 'Static homepage remains independent from posts index');
+$t->same([$root_url], canonical_tags($http), 'Static homepage still has one native canonical');
+
 // Confirm storage and uninstall contract without dropping any WordPress data.
 global $wpdb;
 $tables = $wpdb->get_col('SHOW TABLES');
@@ -185,11 +509,33 @@ Meta::prepare_settings();
 $t->same(false, get_option('xseo_default_description'), 'Legacy global description removed when settings opened');
 $t->same($default, (int) get_option(Meta::OPTION_THUMBNAIL), 'Existing image choice preserved by settings preparation');
 query_post($fixture_id);
+update_post_meta($fixture_id, Meta::KEY_CANONICAL, $canonical_override);
+update_post_meta($fixture_id, Meta::KEY_NOINDEX, true);
 if (! defined('WPSEO_VERSION')) { define('WPSEO_VERSION', 'test-conflict'); }
 $t->same('Other SEO title', Frontend::filter_document_title('Other SEO title'), 'Conflict respects other plugin title');
 $t->same('', plugin_head(), 'Conflict suppresses Xenios head tags');
+$t->same(get_permalink($fixture_id), wp_get_canonical_url($fixture_id), 'SEO conflict leaves canonical unchanged');
+$t->same(['nofollow' => true], Frontend::filter_robots(['nofollow' => true]), 'SEO conflict leaves robots unchanged');
+query_term($category_id, 'category');
+$t->same('', Frontend::filter_document_title(''), 'SEO conflict suppresses term title');
+$t->same('', plugin_head(), 'SEO conflict suppresses term canonical and head tags');
+$t->same(['nofollow' => true], Frontend::filter_robots(['nofollow' => true]), 'SEO conflict leaves term robots unchanged');
+query_post($posts_page_id);
+$t->same('', Frontend::filter_document_title(''), 'SEO conflict suppresses posts page title');
+$t->same('', plugin_head(), 'SEO conflict suppresses posts page canonical and head tags');
+$t->same(['nofollow' => true], Frontend::filter_robots(['nofollow' => true]), 'SEO conflict leaves posts page robots unchanged');
+update_option('page_for_posts', $old_posts_page);
+update_option('show_on_front', 'posts');
+$GLOBALS['wp_query'] = new WP_Query([]);
+$GLOBALS['wp_the_query'] = $GLOBALS['wp_query'];
+$t->same('', plugin_head(), 'SEO conflict suppresses latest-posts homepage output');
 define('WP_UNINSTALL_PLUGIN', 'xenios-seo/xenios-seo.php');
 require dirname(__DIR__) . '/uninstall.php';
 $t->same(false, get_option(Meta::OPTION_THUMBNAIL), 'Uninstall removes default image option');
 $t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Uninstall preserves user-authored metadata');
+$t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'Uninstall preserves canonical');
+$t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'Uninstall preserves noindex');
+$t->same('Preserved term SEO', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Uninstall preserves term metadata');
+$t->same($term_override, get_term_meta($category_id, Meta::KEY_CANONICAL, true), 'Uninstall preserves term canonical');
+$t->check(Meta::sanitize_noindex(get_term_meta($category_id, Meta::KEY_NOINDEX, true)), 'Uninstall preserves term noindex');
 $t->finish();

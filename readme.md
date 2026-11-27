@@ -2,7 +2,7 @@
 
 Lightweight WordPress SEO plugin for basic on-page metadata. No crawler, SEO score, keyword analysis, background task, custom database table, external service or runtime build step.
 
-Current version: **1.0.1**. See [versions.md](versions.md).
+Current version: **1.0.4**. See [versions.md](versions.md).
 
 ## Features
 
@@ -11,7 +11,9 @@ Current version: **1.0.1**. See [versions.md](versions.md).
 - Automatic description: custom text, otherwise explicit excerpt, otherwise plain text from the saved post content (maximum 160 characters for generated descriptions). No rendering of content, blocks or shortcodes to generate metadata. Empty descriptions are omitted. Page-builder content stored outside the post may require a manual description.
 - Featured image for social previews, then optional global image selected from WordPress Media Library. No separate per-post social image field.
 - Open Graph and Twitter tags: title, description, image, image alt when available; Open Graph also includes type, URL and site name.
-- Public singular content, including a static homepage. WordPress retains its normal canonical and robots handling; Xenios does not print duplicate canonical/robots tags. Archive and posts-index metadata are not customized in this release.
+- Public singular content, including a static homepage. Optional canonical URL and noindex controls in both editors. Blank canonical retains WordPress's URL (including its pagination logic); noindex off preserves core and other robots directives. Xenios uses core filters rather than printing duplicate tags or changing redirects. A custom canonical also supplies `og:url`. Structured data is planned; sitemap management and redirects are out of scope.
+- Taxonomy archives: categories, tags and public, publicly queryable custom taxonomies. Edit an existing term in its native WordPress edit screen to set the same four SEO fields, with counters and a live title placeholder. Default title is `Term name - Site name`; the stored term description supplies a sanitized, maximum-160-character fallback. The existing global image is used for social previews. WordPress core does not emit a canonical for term archives, so Xenios emits one archive-specific canonical. The optional override applies to page one only; paginated archives retain their own clean canonical URL and receive a `Page N` title suffix. Noindex applies to every page of that term archive. Non-public taxonomies, search, feed, embed and 404 queries are excluded.
+- Posts index: for a dedicated page assigned in Settings > Reading, use its existing four SEO fields, post title/excerpt/content fallbacks, and featured image or global fallback. For the latest-posts homepage, use the site name, sanitized site tagline (omit if empty), global social image and core robots defaults; there are no separate fields. Both index types have their own canonical and pagination-aware title. Page-one custom canonical overrides never replace paginated URLs; assigned-page noindex applies to all its index pages. No metadata is inherited from the post loop. Protected or non-public assigned pages are excluded.
 - Known conflicting SEO plugins suppress Xenios front-end output. This is detection of selected providers, not a guarantee against theme or arbitrary third-party duplicates.
 - Protected/private content and previews do not receive Xenios head tags. The registered meta fields use normal WordPress REST permissions; this is not a private-data storage mechanism.
 
@@ -23,13 +25,19 @@ WordPress uses the installation's existing table prefix.
 | --- | --- | --- |
 | `wp_postmeta` | `_xseo_title` | Optional custom title |
 | `wp_postmeta` | `_xseo_description` | Optional custom description |
+| `wp_postmeta` | `_xseo_canonical` | Optional absolute HTTP(S) canonical URL |
+| `wp_postmeta` | `_xseo_noindex` | Optional enabled flag (`1`) |
+| `wp_termmeta` | `_xseo_title` | Optional custom term title |
+| `wp_termmeta` | `_xseo_description` | Optional custom term description |
+| `wp_termmeta` | `_xseo_canonical` | Optional term canonical override |
+| `wp_termmeta` | `_xseo_noindex` | Optional enabled term flag (`1`) |
 | `wp_options` | `xseo_default_thumbnail_id` | Global fallback attachment ID (non-autoloaded) |
 
-Featured image data is managed by WordPress. Computed fallbacks are not stored. Classic Editor removes cleared meta rows; Gutenberg uses the core REST meta API and may retain an empty string when an existing value is cleared. There is no separate SEO image record, custom table or cache/transient.
+Featured image data is managed by WordPress. Computed fallbacks are not stored. Posts index support uses the assigned page's existing post metadata or the existing site name and tagline; it adds no storage keys. Classic Editor and the native term editor remove cleared meta rows; term SEO fields are not exposed through REST because the term editor uses a native form. Gutenberg uses the core REST meta API and may retain empty or disabled values when existing values are cleared. Noindex defaults to off; enabling it does not override existing nofollow or site-wide indexing restrictions. Canonical overrides accept absolute HTTP(S) URLs without credentials or fragments, including cross-domain URLs and query strings; invalid values revert to the default. There is no separate SEO image record, custom table or cache/transient.
 
 The fallback option is initialized on activation and on the plugin settings screen, not every front-end request. The unused `xseo_default_description` option from 1.0.0 is removed at the same point. Existing fallback images and custom metadata are preserved. WordPress 6.4+ also corrects autoload for a previously existing fallback option using its native API. On older WordPress, an already-existing autoloaded option is not changed by the new helper; fresh installs use non-autoload.
 
-Uninstall removes the fallback and obsolete description options for the current site while preserving per-post SEO values. Network-wide multisite lifecycle cleanup is not implemented.
+Uninstall removes the fallback and obsolete description options for the current site while preserving per-post and per-term SEO values. WordPress removes term metadata when a term is deleted. Network-wide multisite lifecycle cleanup is not implemented.
 
 ## Local development and tests
 

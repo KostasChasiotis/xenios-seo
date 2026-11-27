@@ -2,7 +2,7 @@
     const { registerPlugin } = wp.plugins;
     const PluginDocumentSettingPanel = (wp.editor || {}).PluginDocumentSettingPanel || (wp.editPost || {}).PluginDocumentSettingPanel;
     if (!PluginDocumentSettingPanel) return;
-    const { TextareaControl, TextControl, Button } = wp.components;
+    const { TextareaControl, TextControl, Button, CheckboxControl } = wp.components;
     const { useSelect, dispatch, select } = wp.data;
     const el = wp.element.createElement;
 
@@ -25,6 +25,8 @@
         }, []);
         const title = meta._xseo_title || '';
         const description = meta._xseo_description || '';
+        const canonical = meta._xseo_canonical || '';
+        const noindex = meta._xseo_noindex === true;
         const siteName = (window.XSEO_VARS || {}).siteName || '';
         const rawTitle = typeof postTitle === 'string' ? postTitle : (postTitle.raw || '');
         const placeholder = [wp.htmlEntities.decodeEntities(rawTitle).trim(), siteName].filter(Boolean).join(' - ');
@@ -48,8 +50,14 @@
             el(TextareaControl, { label: 'Meta Description', value: description, rows: 3,
                 onChange: value => setMeta({ _xseo_description: value }) }),
             el(Counter, { value: description, min: 120, goodMax: 160, hardMax: 1000 }),
+            el(TextControl, { label: 'Canonical URL', type: 'url', value: canonical,
+                help: 'Leave empty to use the default WordPress canonical URL.',
+                onChange: value => setMeta({ _xseo_canonical: value }) }),
+            el(CheckboxControl, { label: 'Noindex', checked: noindex,
+                help: 'Discourage search engines from indexing this page.',
+                onChange: value => setMeta({ _xseo_noindex: value }) }),
             el(Button, { variant: 'secondary', style: { marginTop: 8 },
-                onClick: () => setMeta({ _xseo_title: '', _xseo_description: '' }) }, 'Clear Custom Fields')
+                onClick: () => setMeta({ _xseo_title: '', _xseo_description: '', _xseo_canonical: '', _xseo_noindex: false }) }, 'Clear Custom Fields')
         );
     };
     registerPlugin('xenios-seo', { render: Panel, icon: 'visibility' });

@@ -15,6 +15,9 @@ class Admin
         // Classic metabox
         add_action('add_meta_boxes', [__CLASS__, 'add_metabox'], 10, 2);
         add_action('save_post', [__CLASS__, 'save_metabox'], 10, 2);
+        // Native category, tag and custom taxonomy edit screens.
+        add_action('current_screen', [__CLASS__, 'register_term_editor']);
+        add_action('edited_term', [__CLASS__, 'save_term'], 10, 3);
         // Settings
         add_action('admin_menu', [__CLASS__, 'add_settings_page']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
@@ -70,7 +73,7 @@ class Admin
         ]);
 
         add_settings_section('xseo_main', __('Global Defaults', 'xenios-seo'), function () {
-            echo '<p>' . esc_html__('Fallbacks used when a post/page has no custom values.', 'xenios-seo') . '</p>';
+            echo '<p>' . esc_html__('Fallback image used when no featured image is available, including taxonomy archives and the latest-posts homepage.', 'xenios-seo') . '</p>';
         }, 'xseo');
 
         add_settings_field(
@@ -135,7 +138,7 @@ class Admin
                 <input type="hidden" id="xseo_default_thumbnail_id" name="xseo_default_thumbnail_id" value="<?php echo esc_attr($attachment_id); ?>" />
                 <button type="button" class="button" id="xseo_pick_image"><?php echo esc_html__('Select image', 'xenios-seo'); ?></button>
                 <button type="button" class="button" id="xseo_remove_image" <?php disabled(! $attachment_id); ?>><?php echo esc_html__('Remove', 'xenios-seo'); ?></button>
-                <div class="xseo-media-subtle"><?php echo esc_html__('Used when a post has no Featured Image.', 'xenios-seo'); ?></div>
+                <div class="xseo-media-subtle"><?php echo esc_html__('Used for taxonomy archives, the latest-posts homepage and pages or posts without a Featured Image.', 'xenios-seo'); ?></div>
             </div>
         </div>
 
@@ -237,12 +240,61 @@ class Admin
         add_meta_box('xseo_meta', __('Xenios SEO', 'xenios-seo'), [__CLASS__, 'render_metabox'], $post_type, 'normal', 'default');
     }
 
+    public static function register_term_editor($screen)
+    {
+        if ($screen->base === 'term' && Meta::supports_taxonomy($screen->taxonomy)) {
+            add_action($screen->taxonomy . '_edit_form_fields', [__CLASS__, 'render_term_fields']);
+        }
+    }
+
+    public static function render_term_fields($term)
+    {
+        if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy)
+            || ! current_user_can('edit_term', $term->term_id)) {
+            return;
+        }
+        $id = $term->term_id;
+        $link = get_term_link($term);
+        ?>
+        <tr class="form-field">
+            <th scope="row"><?php echo esc_html__('Xenios SEO', 'xenios-seo'); ?></th>
+            <td>
+                <?php
+                wp_nonce_field('xseo_term_save_' . $id, 'xseo_term_nonce');
+                self::render_fields(
+                    get_term_meta($id, Meta::KEY_TITLE, true),
+                    get_term_meta($id, Meta::KEY_DESCRIPTION, true),
+                    Meta::format_title($term->name),
+                    get_term_meta($id, Meta::KEY_CANONICAL, true),
+                    is_wp_error($link) ? '' : $link,
+                    Meta::sanitize_noindex(get_term_meta($id, Meta::KEY_NOINDEX, true)),
+                    'name',
+                    __('Leave empty to use the term archive URL. Paginated archives retain their own canonical URLs.', 'xenios-seo')
+                );
+                ?>
+            </td>
+        </tr>
+        <?php
+    }
+
     public static function render_metabox($post)
     {
         wp_nonce_field('xseo_meta_save', 'xseo_meta_nonce');
-        $title = get_post_meta($post->ID, \XeniosSEO\Meta::KEY_TITLE, true);
-        $desc  = get_post_meta($post->ID, \XeniosSEO\Meta::KEY_DESCRIPTION, true);
-        $placeholder_title = Meta::default_title($post->ID);
+        self::render_fields(
+            get_post_meta($post->ID, Meta::KEY_TITLE, true),
+            get_post_meta($post->ID, Meta::KEY_DESCRIPTION, true),
+            Meta::default_title($post->ID),
+            get_post_meta($post->ID, Meta::KEY_CANONICAL, true),
+            get_permalink($post->ID),
+            Meta::sanitize_noindex(get_post_meta($post->ID, Meta::KEY_NOINDEX, true)),
+            'title',
+            __('Leave empty to use the default WordPress canonical URL.', 'xenios-seo')
+        );
+    }
+
+    /** Shared native inputs for Classic Editor and term editing. */
+    private static function render_fields($title, $desc, $placeholder_title, $canonical, $canonical_placeholder, $noindex, $source_id, $canonical_help)
+    {
     ?>
         <style>
             .xseo-row {
@@ -292,6 +344,20 @@ class Admin
         <div id="xseo_desc_counter" class="xseo-counter"></div>
         </div>
 
+        <div style="margin: 1em 0;">
+            <label for="xseo_canonical"><strong><?php echo esc_html__('Canonical URL', 'xenios-seo'); ?></strong></label><br />
+            <input type="url" id="xseo_canonical" name="xseo_canonical" class="widefat"
+                value="<?php echo esc_attr($canonical); ?>" placeholder="<?php echo esc_attr($canonical_placeholder); ?>" />
+            <p class="description"><?php echo esc_html($canonical_help); ?></p>
+        </div>
+        <div style="margin: 1em 0;">
+            <input type="hidden" name="xseo_noindex" value="0" />
+            <label for="xseo_noindex">
+                <input type="checkbox" id="xseo_noindex" name="xseo_noindex" value="1" <?php checked($noindex); ?> />
+                <?php echo esc_html__('Noindex (discourage search engines from indexing this page)', 'xenios-seo'); ?>
+            </label>
+        </div>
+
         <script>
             (function() {
                 const titleInput = document.getElementById('xseo_title');
@@ -299,7 +365,7 @@ class Admin
                 const titleOut = document.getElementById('xseo_title_counter');
                 const descOut = document.getElementById('xseo_desc_counter');
                 const useBtn = document.getElementById('xseo_use_placeholder');
-                const postTitle = document.getElementById('title');
+                const postTitle = document.getElementById(<?php echo wp_json_encode($source_id); ?>);
                 const siteName = <?php echo wp_json_encode(Meta::site_name(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
                 if (postTitle) {
                     const refresh = () => { titleInput.placeholder = [postTitle.value.trim(), siteName].filter(Boolean).join(' - '); };
@@ -353,15 +419,35 @@ class Admin
         $type = get_post_type_object($post->post_type);
         if (! $type || ! $type->public || wp_is_post_autosave($post_id)) return;
 
-        foreach (['xseo_title' => [Meta::KEY_TITLE, 'sanitize_title'], 'xseo_description' => [Meta::KEY_DESCRIPTION, 'sanitize_description']] as $field => [$key, $sanitizer]) {
+        self::save_fields($post_id, 'update_post_meta', 'delete_post_meta');
+    }
+
+    public static function save_term($term_id, $tt_id, $taxonomy)
+    {
+        if (! Meta::supports_taxonomy($taxonomy)
+            || ! isset($_POST['xseo_term_nonce']) || ! is_string($_POST['xseo_term_nonce'])
+            || ! wp_verify_nonce(wp_unslash($_POST['xseo_term_nonce']), 'xseo_term_save_' . $term_id)
+            || ! current_user_can('edit_term', $term_id)) {
+            return;
+        }
+        $term = get_term($term_id, $taxonomy);
+        if (! $term instanceof \WP_Term) {
+            return;
+        }
+        self::save_fields($term_id, 'update_term_meta', 'delete_term_meta');
+    }
+
+    private static function save_fields($id, $update, $delete)
+    {
+        foreach (['xseo_title' => [Meta::KEY_TITLE, 'sanitize_title'], 'xseo_description' => [Meta::KEY_DESCRIPTION, 'sanitize_description'], 'xseo_canonical' => [Meta::KEY_CANONICAL, 'sanitize_canonical'], 'xseo_noindex' => [Meta::KEY_NOINDEX, 'sanitize_noindex']] as $field => [$key, $sanitizer]) {
             if (! isset($_POST[$field]) || ! is_string($_POST[$field])) {
                 continue;
             }
             $value = Meta::$sanitizer(wp_unslash($_POST[$field]));
-            if ($value === '') {
-                delete_post_meta($post_id, $key);
+            if ($value === '' || $value === false) {
+                $delete($id, $key);
             } else {
-                update_post_meta($post_id, $key, wp_slash($value));
+                $update($id, $key, wp_slash($value));
             }
         }
     }

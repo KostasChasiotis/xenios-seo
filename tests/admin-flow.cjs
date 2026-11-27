@@ -10,7 +10,7 @@ const editor = { getEditedPostAttribute(key) { return key === 'meta' ? meta : po
 const wp = {
     plugins: { registerPlugin(name, options) { assert.equal(name, 'xenios-seo'); registered = options; } },
     editor: { PluginDocumentSettingPanel: 'Panel' },
-    components: { TextControl: 'TextControl', TextareaControl: 'TextareaControl', Button: 'Button' },
+    components: { TextControl: 'TextControl', TextareaControl: 'TextareaControl', Button: 'Button', CheckboxControl: 'CheckboxControl' },
     htmlEntities: { decodeEntities: value => value.replaceAll('&amp;', '&') },
     data: {
         useSelect: fn => fn(() => editor),
@@ -40,10 +40,21 @@ field(render(), 'TextControl').props.onChange('😀'.repeat(30));
 assert(render().some(node => node.children.includes('30 chars • good') && node.props.style.color === '#1f7a1f'));
 field(render(), 'TextControl').props.onChange('a'.repeat(301));
 assert(render().some(node => node.children.includes('301 chars • too long') && node.props.style.color === '#b00020'));
+const canonicalField = tree => tree.find(node => node.type === 'TextControl' && node.props.label === 'Canonical URL');
+assert.equal(canonicalField(render()).props.value, '');
+assert.equal(field(render(), 'CheckboxControl').props.checked, false);
+canonicalField(render()).props.onChange('https://example.test/canonical/');
+field(render(), 'CheckboxControl').props.onChange(true);
+assert.equal(meta._xseo_canonical, 'https://example.test/canonical/');
+assert.equal(meta._xseo_noindex, true);
+assert.equal(field(render(), 'CheckboxControl').props.checked, true);
+assert.equal(meta._xseo_description, 'Description update');
 const count = dispatched;
 button(render(), 'Clear Custom Fields').props.onClick();
 assert.equal(dispatched, count + 1);
 assert.equal(meta._xseo_title, '');
 assert.equal(meta._xseo_description, '');
 assert.equal(meta.other, 'keep');
-console.log('PASS: Gutenberg placeholder, live title, counters, updates and atomic clear.');
+assert.equal(meta._xseo_canonical, '');
+assert.equal(meta._xseo_noindex, false);
+console.log('PASS: Gutenberg placeholder, live title, counters, canonical/noindex updates and atomic clear.');

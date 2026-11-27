@@ -4,9 +4,9 @@ Run `./test.sh` from the repository root. All automated suites are repository-ow
 
 | Suite | Coverage |
 | --- | --- |
-| `unit.php` | Metadata registration, sanitization, Unicode limits, option lifecycle, title fallback and escaping, description fallback and truncation, social metadata, privacy and conflict detection using core-function doubles |
-| `admin-flow.cjs` | Dependency-free Gutenberg component/state smoke test: title placeholder updates, fill, counters, other-meta preservation and single-operation clear |
-| `integration.php` | Real WordPress/MariaDB: registration, activation/autoload, classic nonce and capability checks, core REST writes and permissions, actual image fixtures, metadata and admin markup, HTTP page head, core canonical/robots, static homepage, protected content, conflict and uninstall |
+| `unit.php` | Metadata registration, sanitization, Unicode limits, option lifecycle, title fallback and escaping, description fallback and truncation, social metadata, canonical and noindex behavior, taxonomy registration, archive defaults/overrides, pagination, both posts index modes, privacy and conflict detection using core-function doubles |
+| `admin-flow.cjs` | Dependency-free Gutenberg component/state smoke test: title placeholder updates, fill, counters, canonical and noindex updates, other-meta preservation and single-operation clear |
+| `integration.php` | Real WordPress/MariaDB: registration, activation/autoload, classic nonce and capability checks, core REST writes and permissions, actual image fixtures, metadata and admin markup, HTTP page head, core canonical/robots overrides and reset, site-wide indexing restrictions, static homepage, protected content, native term edit controls and permissions, taxonomy storage/clearing, HTTP category/tag archives and pagination, custom taxonomy queries, both Reading modes with HTTP index pagination, existing page REST edits, conflict and uninstall |
 | `package.sh` | Real production archive integrity, required paths and exclusion of development files |
 
 The integration suite will not run outside the local bootstrap-marked test environment. `test.sh` creates fresh disposable volumes for each run, writes `results.md` and returns a nonzero exit code on any failing selected suite or failed cleanup.
@@ -15,8 +15,10 @@ The integration suite will not run outside the local bootstrap-marked test envir
 
 The Node smoke test is not an actual browser or React/WordPress runtime. Use `make up` to verify the following before a release:
 
-- Classic: select Classic Editor or disable Gutenberg, edit a post/page, type in both fields and check live counters; rename the post, use the inline placeholder, save, clear and save again. Verify rendered page source.
-- Gutenberg: verify there is one SEO sidebar panel (no duplicate metabox), edit fields, change the post title, use placeholder, clear both, save and reload. Test a public CPT with and without `custom-fields` support.
+- Classic: select Classic Editor or disable Gutenberg, edit a post/page, type in both fields and check live counters; rename the post, use the inline placeholder, save, clear and save again. Set a canonical override and noindex, save, verify the actual head tags and clear both. Verify rendered page source.
+- Gutenberg: verify there is one SEO sidebar panel (no duplicate metabox), edit fields, change the post title, use placeholder, edit canonical and noindex, clear the custom fields, save and reload. Test a public CPT with and without `custom-fields` support.
+- Taxonomies: edit an existing category, tag and a public custom taxonomy term; check counters, rename and use the title placeholder, save/clear all four fields and verify archive metadata. Check a paginated term with a canonical override and noindex enabled.
+- Posts index: assign a static homepage and a posts page in Settings > Reading. Edit the posts page SEO fields and featured image, inspect its first and second page head tags, and clear the controls. Switch to latest-posts homepage and verify site name, tagline, global image, canonical pagination and core indexing restrictions.
 - Settings: choose an existing or uploaded image via Media Library, save and reopen, change it, remove it and save; confirm featured-image priority and the fallback on a page without a featured image.
 - Confirm the production ZIP can be uploaded and activated in a clean WordPress site; verify behavior with the site's theme and any installed SEO plugin.
 

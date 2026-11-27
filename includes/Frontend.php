@@ -11,6 +11,8 @@ class Frontend
     public static function init()
     {
         add_filter('pre_get_document_title', [__CLASS__, 'filter_document_title'], 20);
+        add_filter('get_canonical_url', [__CLASS__, 'filter_canonical_url'], 20, 2);
+        add_filter('wp_robots', [__CLASS__, 'filter_robots'], 20);
         add_action('wp_head', [__CLASS__, 'render_head_meta'], 1);
     }
 
@@ -25,6 +27,123 @@ class Frontend
             ? (int) $post->ID : 0;
     }
 
+    /** Only actual, publicly viewable term archives, never feeds or search. */
+    private static function public_term(): ?\WP_Term
+    {
+        if (Compat::conflicting_seo_active() || is_singular() || is_preview()
+            || ! (is_category() || is_tag() || is_tax()) || is_search() || is_feed() || is_404() || is_embed()) {
+            return null;
+        }
+        $term = get_queried_object();
+        return $term instanceof \WP_Term && Meta::supports_taxonomy($term->taxonomy) ? $term : null;
+    }
+
+    /** Null = unsupported query; zero = latest-posts homepage; positive = posts page ID. */
+    private static function posts_index_id(): ?int
+    {
+        if (Compat::conflicting_seo_active() || ! is_home() || is_singular() || is_preview()
+            || is_search() || is_feed() || is_404() || is_embed()) {
+            return null;
+        }
+        $mode = get_option('show_on_front');
+        if ($mode === 'posts') {
+            return 0;
+        }
+        $id = (int) get_option('page_for_posts');
+        if ($mode !== 'page' || ! $id) {
+            return null;
+        }
+        $page = get_queried_object();
+        // Never use the current loop post, or expose a private/protected posts page.
+        return $page instanceof \WP_Post && (int) $page->ID === $id && $page->post_type === 'page'
+            && is_post_publicly_viewable($page) && $page->post_password === '' ? $id : null;
+    }
+
+    private static function archive_page(): int
+    {
+        return max(1, (int) get_query_var('paged'));
+    }
+
+    /** Build a clean page URL from the archive permalink, not request parameters. */
+    private static function archive_page_url($url, $page): string
+    {
+        if ($page <= 1 || $url === '') {
+            return $url;
+        }
+        global $wp_rewrite;
+        if (! $wp_rewrite->using_permalinks() || strpos($url, '?') !== false) {
+            return add_query_arg('paged', $page, $url);
+        }
+        return user_trailingslashit(rtrim($url, '/') . '/' . $wp_rewrite->pagination_base . '/' . $page, 'paged');
+    }
+
+    private static function term_canonical(\WP_Term $term): string
+    {
+        $page = self::archive_page();
+        // Never collapse different pages of an archive onto the page-one override.
+        if ($page === 1) {
+            $override = Meta::sanitize_canonical(get_term_meta($term->term_id, Meta::KEY_CANONICAL, true));
+            if ($override !== '') {
+                return $override;
+            }
+        }
+        $link = get_term_link($term);
+        return is_wp_error($link) ? '' : self::archive_page_url($link, $page);
+    }
+
+    private static function term_title(\WP_Term $term): string
+    {
+        $custom = (string) get_term_meta($term->term_id, Meta::KEY_TITLE, true);
+        $title = trim($custom) !== '' ? $custom : Meta::format_title($term->name);
+        return self::archive_title($title);
+    }
+
+    private static function archive_title(string $title): string
+    {
+        $page = self::archive_page();
+        if ($page > 1) {
+            $title = ($title !== '' ? $title . ' - ' : '') . sprintf(__('Page %d', 'xenios-seo'), $page);
+        }
+        return $title;
+    }
+
+    private static function index_canonical(int $id): string
+    {
+        $page = self::archive_page();
+        if ($id && $page === 1) {
+            $override = Meta::sanitize_canonical(get_post_meta($id, Meta::KEY_CANONICAL, true));
+            if ($override !== '') {
+                return $override;
+            }
+        }
+        $url = $id ? get_permalink($id) : home_url('/');
+        if (! $url) {
+            return '';
+        }
+        // The root URL omits index.php, but path-info pagination requires it.
+        global $wp_rewrite;
+        if (! $id && $page > 1 && $wp_rewrite->using_index_permalinks()) {
+            $url = rtrim($url, '/') . '/' . $wp_rewrite->index . '/';
+        }
+        return self::archive_page_url($url, $page);
+    }
+
+    private static function index_title(int $id): string
+    {
+        return self::archive_title($id ? self::compute_title($id) : Meta::site_name());
+    }
+
+    private static function index_description(int $id): string
+    {
+        return $id ? self::compute_description($id) : self::description_from_text(get_bloginfo('description'));
+    }
+
+    private static function term_description(\WP_Term $term): string
+    {
+        $custom = (string) get_term_meta($term->term_id, Meta::KEY_DESCRIPTION, true);
+        return trim($custom) !== '' ? $custom : self::description_from_text($term->description);
+    }
+
     private static function compute_title($post_id): string
     {
         $custom = (string) get_post_meta($post_id, Meta::KEY_TITLE, true);
@@ -33,13 +152,46 @@ class Frontend
 
     public static function filter_document_title($title)
     {
-        $post_id = self::public_post_id();
-        if (! $post_id || $title !== '') {
+        if ($title !== '') {
             return $title;
         }
-        $computed = self::compute_title($post_id);
+        $post_id = self::public_post_id();
+        $term = $post_id ? null : self::public_term();
+        $index_id = ($post_id || $term) ? null : self::posts_index_id();
+        if (! $post_id && ! $term && $index_id === null) {
+            return $title;
+        }
+        $computed = $post_id ? self::compute_title($post_id)
+            : ($term ? self::term_title($term) : self::index_title($index_id));
         // A pre_get_document_title result bypasses the normal core title formatting.
         return $computed !== '' ? esc_html($computed) : $title;
+    }
+
+    /** Filter WordPress's canonical link; do not add a second tag or redirect. */
+    public static function filter_canonical_url($url, $post)
+    {
+        $post_id = self::public_post_id();
+        if (! $post_id || ! $post instanceof \WP_Post || $post_id !== (int) $post->ID) {
+            return $url;
+        }
+        $override = Meta::sanitize_canonical(get_post_meta($post_id, Meta::KEY_CANONICAL, true));
+        return $override !== '' ? $override : $url;
+    }
+
+    /** Leave core and third-party restrictions intact when noindex is off. */
+    public static function filter_robots(array $robots): array
+    {
+        $post_id = self::public_post_id();
+        $term = $post_id ? null : self::public_term();
+        $index_id = ($post_id || $term) ? null : self::posts_index_id();
+        $source_id = $post_id ?: $index_id;
+        $noindex = $source_id ? get_post_meta($source_id, Meta::KEY_NOINDEX, true)
+            : ($term ? get_term_meta($term->term_id, Meta::KEY_NOINDEX, true) : false);
+        if (Meta::sanitize_noindex($noindex)) {
+            unset($robots['index']);
+            $robots['noindex'] = true;
+        }
+        return $robots;
     }
 
     /** Derive text from stored content only; never execute blocks or shortcodes. */
@@ -55,16 +207,22 @@ class Frontend
             if ($text === '') {
                 continue;
             }
-            $text = strip_shortcodes($text);
-            // Retain word boundaries between HTML blocks and remove block comments.
-            $text = preg_replace('~<!--.*?-->|</(?:p|div|h[1-6]|li|ul|ol|blockquote|section|article|td|tr)\s*>|<br\b[^>]*>~is', ' ', $text) ?? '';
-            $text = html_entity_decode(wp_strip_all_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+            $text = self::description_from_text($text);
             if ($text !== '') {
-                return self::trim_chars($text, 160);
+                return $text;
             }
         }
         return '';
+    }
+
+    private static function description_from_text($text): string
+    {
+        $text = strip_shortcodes((string) $text);
+        // Retain word boundaries between HTML blocks and remove block comments.
+        $text = preg_replace('~<!--.*?-->|</(?:p|div|h[1-6]|li|ul|ol|blockquote|section|article|td|tr)\s*>|<br\b[^>]*>~is', ' ', $text) ?? '';
+        $text = html_entity_decode(wp_strip_all_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+        return self::trim_chars($text, 160);
     }
 
     protected static function trim_chars($text, $limit): string
@@ -97,13 +255,23 @@ class Frontend
     public static function render_head_meta()
     {
         $post_id = self::public_post_id();
-        if (! $post_id) {
+        $term = $post_id ? null : self::public_term();
+        $index_id = ($post_id || $term) ? null : self::posts_index_id();
+        if (! $post_id && ! $term && $index_id === null) {
             return;
         }
 
         $title = wp_get_document_title();
-        $desc = self::compute_description($post_id);
-        $thumb_id = (int) get_post_thumbnail_id($post_id);
+        $desc = $post_id ? self::compute_description($post_id)
+            : ($term ? self::term_description($term) : self::index_description($index_id));
+        $canonical = $post_id ? (wp_get_canonical_url($post_id) ?: get_permalink($post_id))
+            : ($term ? self::term_canonical($term) : self::index_canonical($index_id));
+        // Core rel_canonical() only emits for singular queries.
+        if (! $post_id && $canonical !== '' && esc_url($canonical) !== '') {
+            echo '<link rel="canonical" href="' . esc_url($canonical) . '" />' . "\n";
+        }
+        $source_id = $post_id ?: $index_id;
+        $thumb_id = $source_id ? (int) get_post_thumbnail_id($source_id) : 0;
         $thumb_url = $thumb_id ? wp_get_attachment_image_url($thumb_id, 'full') : false;
         if (! $thumb_url) {
             $thumb_id = (int) get_option(Meta::OPTION_THUMBNAIL, 0);
@@ -112,11 +280,11 @@ class Frontend
         $alt = $thumb_url ? Meta::plain_text(get_post_meta($thumb_id, '_wp_attachment_image_alt', true)) : '';
 
         self::tag('name', 'description', $desc);
-        self::tag('property', 'og:type', is_front_page() || get_post_type($post_id) !== 'post' ? 'website' : 'article');
+        self::tag('property', 'og:type', ! $post_id || is_front_page() || get_post_type($post_id) !== 'post' ? 'website' : 'article');
         self::tag('property', 'og:title', $title);
         self::tag('property', 'og:description', $desc);
         self::tag('property', 'og:site_name', Meta::site_name());
-        self::tag('property', 'og:url', wp_get_canonical_url($post_id) ?: get_permalink($post_id), true);
+        self::tag('property', 'og:url', $canonical, true);
         self::tag('property', 'og:image', $thumb_url, true);
         self::tag('property', 'og:image:alt', $alt);
         self::tag('name', 'twitter:card', $thumb_url ? 'summary_large_image' : 'summary');
