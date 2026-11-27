@@ -58,3 +58,4 @@ assert.equal(meta.other, 'keep');
 assert.equal(meta._xseo_canonical, '');
 assert.equal(meta._xseo_noindex, false);
 console.log('PASS: Gutenberg placeholder, live title, counters, canonical/noindex updates and atomic clear.');
+require('./schema-admin-flow.cjs');

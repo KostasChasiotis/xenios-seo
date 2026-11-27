@@ -1,0 +1,54 @@
+<?php
+declare(strict_types=1);
+namespace XeniosSEO\Schema\Core;
+
+/** Resolve only declared properties. Recursion supports nested repeaters and static lists. */
+final class MappingResolver
+{
+    private int $remaining = 20000;
+    public function __construct(private readonly SourceResolver $sources = new SourceResolver(), private readonly ValueNormalizer $normalizer = new ValueNormalizer()) {}
+    public function resolve(array $configs, array $blueprint, array $context, callable $reference, array $loop = [], int $depth = 0): array {
+        if ($depth > 12) { return []; }
+        $out = [];
+        foreach ($blueprint as $field) {
+            $config = $configs[$field->key] ?? null;
+            if (! is_array($config)) { continue; }
+            if (--$this->remaining < 0) { throw new \OverflowException('Schema resolution budget exceeded.'); }
+            $mode = $config['mode'] ?? '';
+            $type = $field->type->value;
+            if ($mode === 'reference' && $type === 'object') {
+                $value = $reference($config['reference'] ?? '', $field->schema);
+            } elseif ($mode === 'object' && $type === 'object') {
+                $nested = $field->children === [] ? SchemaRegistry::get($config['schema'] ?? '') : null;
+                $children = $nested ? $nested::blueprint()->fields : $field->children;
+                $value = $this->resolve($config['children'] ?? [], $children, $context, $reference, $loop, $depth + 1);
+                if ($nested) { $value = $nested->assemble($value); }
+            } elseif ($mode === 'foreach' && $type === 'object_list') {
+                $rows = $this->sources->resolve($config['source'] ?? [], $context, $loop);
+                $value = [];
+                foreach (is_array($rows) ? array_slice(array_values($rows), 0, 100) : [] as $i => $row) {
+                    if (! is_array($row)) { continue; }
+                    $item = $this->resolve($config['children'] ?? [], $field->children, $context, $reference, ['row' => $row, 'index' => $i], $depth + 1);
+                    if ($item !== []) { $value[] = $item; }
+                }
+            } elseif ($mode === 'items' && $type === 'object_list') {
+                $value = [];
+                foreach ($config['items'] ?? [] as $i => $item) {
+                    $row = $this->resolve($item, $field->children, $context, $reference, ['index' => $i] + $loop, $depth + 1);
+                    if ($row !== []) { $value[] = $row; }
+                }
+            } elseif ($mode === 'value' && ! in_array($type, ['object', 'object_list'], true)) {
+                $value = $this->sources->resolve($config['source'] ?? [], $context, $loop);
+                $transform = $config['transform'] ?? 'none';
+                if ($transform !== 'none') { $value = $this->normalizer->normalize($value, $transform); }
+                $default = match ($type) { 'image' => 'image_url', 'image_list' => 'image_urls', 'url' => 'url', 'number' => 'number', 'integer' => 'integer', 'boolean' => 'boolean', 'date' => $transform === 'date_w3c' ? 'date_w3c' : 'date', 'time' => 'time', default => 'text' };
+                // Apply blueprint type even if the chosen transformer was incompatible.
+                if ($type === 'url_list') {
+                    $value = array_values(array_unique(array_filter(array_map(fn($item) => $this->normalizer->normalize($item, 'url'), is_array($value) ? $value : [$value]))));
+                } elseif ($transform !== $default) { $value = $this->normalizer->normalize($value, $default); }
+            } else { continue; }
+            if ($value !== null && $value !== '' && $value !== []) { $out[$field->key] = $value; }
+        }
+        return $out;
+    }
+}

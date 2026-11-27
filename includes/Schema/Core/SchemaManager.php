@@ -1,0 +1,70 @@
+<?php
+declare(strict_types=1);
+namespace XeniosSEO\Schema\Core;
+
+use XeniosSEO\Frontend;
+
+final class SchemaManager
+{
+    public static function render(): void {
+        if (defined('XENIOS_SCHEMA_VERSION')) { return; } // Standalone Xenios Schema retains ownership until deactivated.
+        $context = Frontend::schema_context();
+        if (! $context) { return; }
+        $mappings = MappingRepository::all();
+        $local = MappingRepository::local($context['post'] ?? $context['term'] ?? null);
+        if (! $mappings && ! $local) { return; }
+        echo Renderer::markup(self::graph(MappingRepository::effective($mappings, $local, $context), $context));
+    }
+    private static function siteWide(array $fields): bool {
+        foreach ($fields as $field) {
+            if (isset($field['source']) && ! in_array($field['source']['type'], ['static', 'site_option'], true)) { return false; }
+            if (($field['mode'] ?? '') === 'reference') { return false; }
+            if (isset($field['children']) && ! self::siteWide($field['children'])) { return false; }
+            foreach ($field['items'] ?? [] as $item) { if (! self::siteWide($item)) { return false; } }
+        }
+        return true;
+    }
+    public static function graph(array $mappings, array $context): array {
+        $resolver = new MappingResolver();
+        $nodes = $resolved = $visiting = [];
+        $build = function (string $id) use (&$build, &$nodes, &$resolved, &$visiting, $mappings, $context, $resolver): ?array {
+            if (array_key_exists($id, $resolved)) { return $resolved[$id]; }
+            if (isset($visiting[$id]) || ! isset($mappings[$id]) || count($visiting) > 12) { return null; }
+            $mapping = $mappings[$id];
+            $schema = SchemaRegistry::get($mapping['schema']);
+            if (! $schema) { return null; }
+            $visiting[$id] = true;
+            try {
+                // A reference is resolved only from a valid, active mapping of the expected schema.
+                $data = $resolver->resolve($mapping['fields'], $schema::blueprint()->fields, $context,
+                    function ($target, $expected) use (&$build, $mappings) {
+                        if (! isset($mappings[$target]) || ($expected && $mappings[$target]['schema'] !== $expected)) { return null; }
+                        $result = $build($target);
+                        if (! $result) { return null; }
+                        return $expected ? $result['data'] + ['__xseo_ref' => $result['node']['@id']] : ['@id' => $result['node']['@id']];
+                    });
+                if ($schema->validate($data) !== []) { return $resolved[$id] = null; }
+                $node = $schema->assemble($data);
+                if (! is_array($node) || empty($node['@type'])) { return $resolved[$id] = null; }
+                $rewrite = function (array $value) use (&$rewrite): array {
+                    unset($value['@context'], $value['__xseo_ref']);
+                    foreach ($value as $key => $child) { if (is_array($child)) { $value[$key] = $rewrite($child); } }
+                    return $value;
+                };
+                $node = $rewrite($node);
+                // Global templates with page-specific sources must not identify every page as the same entity.
+                $siteWide = $mapping['scope'] === 'global' && empty($mapping['local']) && self::siteWide($mapping['fields']);
+                $base = $siteWide ? home_url('/') : ($context['identity'] ?: $context['url']);
+                if (! empty($node['@id']) && empty($node['url'])) { $node['url'] = $node['@id']; }
+                $node['@id'] = explode('#', (string) $base, 2)[0] . '#xseo-' . $id;
+                $nodes[$id] = $node;
+                return $resolved[$id] = ['data' => $data, 'node' => $node];
+            } catch (\Throwable $error) {
+                // A malformed mapping or extension must not break the public page.
+                return $resolved[$id] = null;
+            } finally { unset($visiting[$id]); }
+        };
+        foreach ($mappings as $id => $mapping) { $build($id); }
+        return array_values($nodes);
+    }
+}

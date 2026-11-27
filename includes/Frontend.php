@@ -59,6 +59,53 @@ class Frontend
             && is_post_publicly_viewable($page) && $page->post_password === '' ? $id : null;
     }
 
+    /** Shared SEO context. Resolve descriptions lazily, only when a mapping requests them. */
+    public static function schema_context(): ?array
+    {
+        if (Compat::conflicting_seo_active() || is_preview() || is_search() || is_feed() || is_404() || is_embed()) { return null; }
+        $post = self::public_post_id();
+        $term = $post ? null : self::public_term();
+        $index = ($post || $term) ? null : self::posts_index_id();
+        if (! $post && ! $term && $index === null) {
+            // Global mappings can also appear on public author/date/CPT archives.
+            if (is_singular() || is_home() || is_category() || is_tag() || is_tax()) { return null; }
+            $base = '';
+            $kind = 'archive';
+            $archiveType = '';
+            if (is_post_type_archive()) {
+                $type = get_queried_object();
+                if (! $type instanceof \WP_Post_Type || ! $type->public || ! is_post_type_viewable($type)) { return null; }
+                $base = get_post_type_archive_link($type->name);
+                $kind = 'post_type_archive'; $archiveType = $type->name;
+            } elseif (is_author()) {
+                $base = get_author_posts_url(get_queried_object_id());
+            } elseif (is_day()) {
+                $base = get_day_link((int) get_query_var('year'), (int) get_query_var('monthnum'), (int) get_query_var('day'));
+            } elseif (is_month()) {
+                $base = get_month_link((int) get_query_var('year'), (int) get_query_var('monthnum'));
+            } elseif (is_year()) {
+                $base = get_year_link((int) get_query_var('year'));
+            }
+            if (! $base) { return null; }
+            $url = self::archive_page_url($base, self::archive_page());
+            return ['post' => null, 'term' => null, 'kind' => $kind, 'archive_type' => $archiveType, 'front' => false,
+                'url' => $url, 'identity' => $url, 'title' => static fn() => Meta::plain_text(wp_get_document_title()), 'description' => ''];
+        }
+        $id = $post ?: $index;
+        $termLink = $term ? get_term_link($term) : '';
+        $identity = $post ? get_permalink($post) : ($term ? self::archive_page_url(is_wp_error($termLink) ? '' : $termLink, self::archive_page()) : self::archive_page_url($id ? get_permalink($id) : home_url('/'), self::archive_page()));
+        return [
+            'post' => $id ? get_post($id) : null,
+            'term' => $term,
+            'kind' => $post ? 'post' : ($term ? 'term' : 'index'),
+            'front' => is_front_page(),
+            'url' => $post ? (wp_get_canonical_url($post) ?: get_permalink($post)) : ($term ? self::term_canonical($term) : self::index_canonical($index)),
+            'identity' => $identity,
+            'title' => static fn() => $post ? self::compute_title($post) : ($term ? self::term_title($term) : self::index_title($index)),
+            'description' => static fn() => $post ? self::compute_description($post) : ($term ? self::term_description($term) : self::index_description($index)),
+        ];
+    }
+
     private static function archive_page(): int
     {
         return max(1, (int) get_query_var('paged'));

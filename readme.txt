@@ -1,8 +1,8 @@
 === Xenios SEO ===
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
-Requires PHP: 7.4
-Stable tag: 1.0.4
+Requires PHP: 8.1
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,8 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 * Open Graph and Twitter metadata is emitted for public singular content, including a static homepage. Optional canonical URL overrides and noindex use the core WordPress canonical and robots filters without duplicate output or redirects.
 * Edit title, description, canonical and noindex for existing categories, tags and public, viewable custom taxonomy terms in their native edit screens. Term archives use the global social image and self-canonical pagination.
 * The posts index uses the assigned posts page's existing SEO fields and featured image, or site name, tagline and global social image for the latest-posts homepage. Both use pagination-aware canonicals and titles.
-* Known conflicting SEO plugins take precedence.
+* Configurable Schema.org graphs: global and conditional mappings, independent instances, nested fields, references, ACF repeaters and local post/term overrides. No automatic schema until a mapping is enabled.
+* Known conflicting SEO plugins take precedence; the standalone Xenios Schema plugin suppresses Xenios SEO structured data while active.
 
 == Installation ==
 
@@ -30,9 +31,15 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 No. Metadata is calculated only when the relevant page is requested.
 
 = Does it create database tables? =
-No. It uses WordPress post meta, term meta and one site option. Deleting the plugin preserves user-authored SEO metadata.
+No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.1.0 =
+* Add mapping-driven modular Schema.org engine, visual mapping editor and local overrides.
+* Support Product, TouristTrip, TouristAttraction, FAQPage, Organization and other reusable modules.
+* Require PHP 8.1+ for typed schema definitions.
+* Add schema unit, editor and WordPress integration coverage.
 
 = 1.0.4 =
 * Support the dedicated posts page and latest-posts homepage without new settings or storage.

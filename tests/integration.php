@@ -500,6 +500,99 @@ $http = http_head($root_url);
 $t->check(strpos($http, '<title>Home fixture - Xenios Test</title>') !== false, 'Static homepage remains independent from posts index');
 $t->same([$root_url], canonical_tags($http), 'Static homepage still has one native canonical');
 
+// Mapping-driven structured data: real storage, editor permissions and HTTP JSON-LD.
+$schema_repo = \XeniosSEO\Schema\Core\MappingRepository::class;
+$schema_config = \XeniosSEO\Schema\Core\Config::class;
+$schema_admin = \XeniosSEO\Schema\Admin::class;
+$schema_manager = \XeniosSEO\Schema\Core\SchemaManager::class;
+function schema_http_nodes(string $url): array {
+    $head = http_head($url);
+    if (! preg_match_all('~<script\b[^>]*class="xseo-schema"[^>]*>(.*?)</script>~is', $head, $matches)) { return []; }
+    if (count($matches[1]) !== 1) { throw new RuntimeException('Expected one Xenios JSON-LD graph.'); }
+    $graph = json_decode($matches[1][0], true, 64, JSON_THROW_ON_ERROR);
+    if (($graph['@context'] ?? '') !== 'https://schema.org') { throw new RuntimeException('Missing Schema.org context.'); }
+    return array_column($graph['@graph'], null, '@id');
+}
+$schema_fixture_id = fixture(['post_title'=>'Structured fixture', 'post_excerpt'=>'Schema excerpt']);
+$schema_fixture_url = get_permalink($schema_fixture_id);
+$t->same([], schema_http_nodes($schema_fixture_url), 'No schema graph emitted by default');
+$t->same(false, get_option($schema_repo::OPTION), 'Unconfigured schema option does not exist');
+$schema_static = fn($value) => ['mode'=>'value','source'=>['type'=>'static','value'=>$value],'transform'=>'none'];
+$schema_source = fn($type,$field) => ['mode'=>'value','source'=>['type'=>$type,'field'=>$field],'transform'=>'none'];
+$schema_mapping = fn($id,$schema,$fields,$scope='global',$target='') => ['id'=>$id,'schema'=>$schema,'name'=>$id,'fields'=>$fields,'scope'=>$scope,'target'=>$target,'enabled'=>true];
+$schema_org = $schema_mapping('org-http1','organization',['name'=>$schema_source('site_option','blogname'),'url'=>$schema_source('site_option','home')]);
+$schema_product = $schema_mapping('product-http','product',['name'=>$schema_source('post_field','post_title'),'description'=>$schema_source('seo','description'),'offers'=>['mode'=>'object','children'=>['price'=>$schema_static('59.50'),'priceCurrency'=>$schema_static('EUR'),'seller'=>['mode'=>'reference','reference'=>'org-http1']]]],'post_type','post');
+$schema_trip = $schema_mapping('trip-http1','tourist_trip',['name'=>$schema_source('post_field','post_title'),'provider'=>['mode'=>'reference','reference'=>'org-http1']],'post_type','post');
+$schema_trip2 = $schema_mapping('trip-http2','tourist_trip',['name'=>$schema_static('Other trip')],'post_type','post');
+$schema_term = $schema_mapping('term-http1','tourist_attraction',['name'=>$schema_source('term_field','name')],'taxonomy','category');
+$schema_index = $schema_mapping('index-http1','collection_page',['name'=>$schema_source('seo','title'),'url'=>$schema_source('seo','url')],'posts_index');
+$schema_home = $schema_mapping('home-http1','web_site',['name'=>$schema_source('site_option','blogname'),'url'=>$schema_source('site_option','home')],'homepage');
+$schema_central = $schema_config::mappings([$schema_org,$schema_product,$schema_trip,$schema_trip2,$schema_term,$schema_index,$schema_home]);
+$schema_repo::save($schema_central);
+$t->same($schema_central, $schema_repo::all(), 'Schema mapping option round-trips through WordPress');
+$t->check(! array_key_exists($schema_repo::OPTION, wp_load_alloptions()), 'Schema mapping option is non-autoloaded');
+$schema_org_id = home_url('/') . '#xseo-org-http1';
+$schema_product_id = $schema_fixture_url . '#xseo-product-http';
+$schema_trip_id = $schema_fixture_url . '#xseo-trip-http1';
+$schema_nodes = schema_http_nodes($schema_fixture_url);
+$t->same(4, count($schema_nodes), 'HTTP singular emits all matching schemas including repeated types');
+$t->same('Xenios Test', $schema_nodes[$schema_org_id]['name'] ?? null, 'HTTP global Organization identity');
+$t->same('Structured fixture', $schema_nodes[$schema_product_id]['name'] ?? null, 'HTTP Product maps current post title');
+$t->same('Schema excerpt', $schema_nodes[$schema_product_id]['description'] ?? null, 'HTTP Product maps SEO description');
+$t->same('59.50', $schema_nodes[$schema_product_id]['offers']['price'] ?? null, 'HTTP nested Offer price');
+$t->same(['@id'=>$schema_org_id], $schema_nodes[$schema_product_id]['offers']['seller'] ?? null, 'HTTP nested reference points to global Organization');
+$t->same(['@id'=>$schema_org_id], $schema_nodes[$schema_trip_id]['provider'] ?? null, 'HTTP TouristTrip references global Organization');
+$t->same(2, count(array_filter($schema_nodes, fn($node)=>$node['@type']==='TouristTrip')), 'HTTP two independent TouristTrip instances');
+$t->check(!metadata_exists('post',$schema_fixture_id,$schema_repo::META), 'Inherited schemas require no per-post metadata');
+// Native metabox uses the same data-driven editor for Classic and Gutenberg.
+ob_start(); $schema_admin::postEditor(get_post($schema_fixture_id)); $schema_ui = ob_get_clean();
+$t->check(strpos($schema_ui,'xseo-schema-state')!==false && strpos($schema_ui,'xseo_schema_nonce')!==false && strpos($schema_ui,'product-http')!==false, 'Post schema editor contains inherited mapping and nonce');
+$schema_replace = $schema_trip; $schema_replace['fields']['name']=$schema_static('Custom local trip');
+$schema_local = ['product-http'=>['action'=>'disable'],'trip-http1'=>['action'=>'replace','mapping'=>$schema_replace], 'local-http1'=>['action'=>'add','mapping'=>$schema_mapping('local-http1','person',['name'=>$schema_static('Local guide')])]];
+$_POST = wp_slash(['xseo_schema_nonce'=>wp_create_nonce('xseo_schema_post_'.$schema_fixture_id), 'xseo_schema_payload'=>wp_json_encode($schema_local)]);
+$schema_admin::savePost($schema_fixture_id,get_post($schema_fixture_id));
+$_POST = [];
+$t->same($schema_config::overrides($schema_local,$schema_central), $schema_repo::local(get_post($schema_fixture_id)), 'Authorized post override save');
+$schema_nodes=schema_http_nodes($schema_fixture_url);
+$t->check(!isset($schema_nodes[$schema_product_id]), 'HTTP local disable suppresses inherited Product');
+$t->same('Custom local trip',$schema_nodes[$schema_trip_id]['name']??null,'HTTP local replacement');
+$t->same('Local guide',$schema_nodes[$schema_fixture_url.'#xseo-local-http1']['name']??null,'HTTP independent local schema');
+$t->check(count(schema_http_nodes(get_permalink($fixture_id)))===4,'Local overrides do not affect other posts');
+$schema_before=$schema_repo::local(get_post($schema_fixture_id));
+$_POST=['xseo_schema_nonce'=>'invalid','xseo_schema_payload'=>'{}'];
+$schema_admin::savePost($schema_fixture_id,get_post($schema_fixture_id));
+$t->same($schema_before,$schema_repo::local(get_post($schema_fixture_id)),'Invalid schema nonce rejected');
+wp_set_current_user($subscriber);
+$_POST=['xseo_schema_nonce'=>wp_create_nonce('xseo_schema_post_'.$schema_fixture_id),'xseo_schema_payload'=>'{}'];
+$schema_admin::savePost($schema_fixture_id,get_post($schema_fixture_id));
+$t->same($schema_before,$schema_repo::local(get_post($schema_fixture_id)),'Unauthorized schema override rejected');
+wp_set_current_user($admin->ID);
+$_POST=['xseo_schema_nonce'=>wp_create_nonce('xseo_schema_post_'.$schema_fixture_id),'xseo_schema_payload'=>'{}'];
+$schema_admin::savePost($schema_fixture_id,get_post($schema_fixture_id));$_POST=[];
+$t->check(!metadata_exists('post',$schema_fixture_id,$schema_repo::META),'Clearing all overrides removes metadata row');
+$t->same(4,count(schema_http_nodes($schema_fixture_url)),'HTTP clearing restores inherited schemas');
+$schema_nodes=schema_http_nodes($category_url);
+$t->same(2,count($schema_nodes),'HTTP taxonomy scope selects term plus global only');
+$t->same('SEO category',$schema_nodes[$category_url.'#xseo-term-http1']['name']??null,'HTTP term source resolves term, not loop post');
+ob_start();$schema_admin::termEditor(get_term($category_id,'category'));$schema_term_ui=ob_get_clean();
+$t->check(strpos($schema_term_ui,'term-http1')!==false && strpos($schema_term_ui,'xseo_schema_nonce')!==false,'Native term schema editor contains applicable mappings');
+$_POST=wp_slash(['xseo_schema_nonce'=>wp_create_nonce('xseo_schema_term_'.$category_id),'xseo_schema_payload'=>wp_json_encode(['term-http1'=>['action'=>'disable']])]);
+$schema_admin::saveTerm($category_id,0,'category');$_POST=[];
+$t->same(['term-http1'=>['action'=>'disable']],$schema_repo::local(get_term($category_id,'category')),'Term override stored in termmeta');
+$t->same([$schema_org_id],array_keys(schema_http_nodes($category_url)),'HTTP term override suppresses term schema only');
+$schema_nodes=schema_http_nodes($posts_page_url);
+$t->same(2,count($schema_nodes),'HTTP assigned posts index selects index mapping and global');
+$t->check(isset($schema_nodes[$posts_page_url.'#xseo-index-http1']),'Posts index identity uses assigned page URL');
+$schema_nodes=schema_http_nodes(home_url('/'));
+$t->check(isset($schema_nodes[home_url('/').'#xseo-home-http1']),'Static homepage mapping emitted');
+update_option('show_on_front','posts');
+$schema_nodes=schema_http_nodes(home_url('/'));
+$t->same(3,count($schema_nodes),'Latest-posts homepage selects homepage, index and global mappings');
+update_option('show_on_front','page');
+$t->same([],schema_http_nodes(get_permalink($protected)),'Password-protected content suppresses even global schema');
+// Keep an authored override for uninstall verification; central option is removed, local values survive.
+$schema_repo::saveLocal(get_post($schema_fixture_id),['product-http'=>['action'=>'disable']]);
+
 // Confirm storage and uninstall contract without dropping any WordPress data.
 global $wpdb;
 $tables = $wpdb->get_col('SHOW TABLES');
@@ -514,6 +607,7 @@ update_post_meta($fixture_id, Meta::KEY_NOINDEX, true);
 if (! defined('WPSEO_VERSION')) { define('WPSEO_VERSION', 'test-conflict'); }
 $t->same('Other SEO title', Frontend::filter_document_title('Other SEO title'), 'Conflict respects other plugin title');
 $t->same('', plugin_head(), 'Conflict suppresses Xenios head tags');
+ob_start(); $schema_manager::render(); $t->same('', ob_get_clean(), 'SEO plugin conflict suppresses structured data');
 $t->same(get_permalink($fixture_id), wp_get_canonical_url($fixture_id), 'SEO conflict leaves canonical unchanged');
 $t->same(['nofollow' => true], Frontend::filter_robots(['nofollow' => true]), 'SEO conflict leaves robots unchanged');
 query_term($category_id, 'category');
@@ -532,6 +626,9 @@ $t->same('', plugin_head(), 'SEO conflict suppresses latest-posts homepage outpu
 define('WP_UNINSTALL_PLUGIN', 'xenios-seo/xenios-seo.php');
 require dirname(__DIR__) . '/uninstall.php';
 $t->same(false, get_option(Meta::OPTION_THUMBNAIL), 'Uninstall removes default image option');
+$t->same(false,get_option($schema_repo::OPTION),'Uninstall removes central schema mapping option');
+$t->same(['product-http'=>['action'=>'disable']],$schema_repo::local(get_post($schema_fixture_id)),'Uninstall preserves post schema overrides');
+$t->same(['term-http1'=>['action'=>'disable']],$schema_repo::local(get_term($category_id,'category')),'Uninstall preserves term schema overrides');
 $t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Uninstall preserves user-authored metadata');
 $t->same($canonical_override, get_post_meta($fixture_id, Meta::KEY_CANONICAL, true), 'Uninstall preserves canonical');
 $t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, true)), 'Uninstall preserves noindex');

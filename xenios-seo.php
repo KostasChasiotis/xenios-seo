@@ -2,10 +2,10 @@
 
 /**
  * Plugin Name: Xenios SEO
- * Description: Lightweight SEO controls: meta title, description, social previews, canonical URLs and noindex for posts, taxonomy archives and the posts index. No crawling, no scoring.
- * Version: 1.0.4
+ * Description: Lightweight SEO controls: meta title, description, social previews, canonical URLs, noindex and configurable structured data. No crawling, no scoring.
+ * Version: 1.1.0
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.1
  * Author: Kostas Chasiotis
  * Text Domain: xenios-seo
  */
@@ -14,8 +14,14 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+// Guard existing installs upgraded on an older PHP runtime.
+if (version_compare(PHP_VERSION, '8.1', '<')) {
+    add_action('admin_notices', static function () { echo '<div class="notice notice-error"><p>Xenios SEO requires PHP 8.1 or newer.</p></div>'; });
+    return;
+}
+
 // Constants
-define('XSEO_VERSION', '1.0.4');
+define('XSEO_VERSION', '1.1.0');
 define('XSEO_FILE', __FILE__);
 define('XSEO_DIR', plugin_dir_path(__FILE__));
 define('XSEO_URL', plugin_dir_url(__FILE__));
@@ -25,6 +31,7 @@ require_once XSEO_DIR . 'includes/Compat.php';
 require_once XSEO_DIR . 'includes/Meta.php';
 require_once XSEO_DIR . 'includes/Frontend.php';
 require_once XSEO_DIR . 'includes/Admin.php';
+require_once XSEO_DIR . 'includes/Schema/bootstrap.php';
 
 register_activation_hook(__FILE__, [\XeniosSEO\Meta::class, 'prepare_settings']);
 
@@ -40,7 +47,9 @@ add_action('init', function () {
 
 add_action('plugins_loaded', function () {
     \XeniosSEO\Frontend::init();
+    add_action('wp_head', [\XeniosSEO\Schema\Core\SchemaManager::class, 'render'], 20);
     if (is_admin()) {
         \XeniosSEO\Admin::init();
+        \XeniosSEO\Schema\Admin::init();
     }
 });

@@ -1,6 +1,18 @@
 # Xenios SEO versions
 
-## 1.0.4 — posts index SEO
+## 1.1.0 — structured data mappings (pending Docker verification)
+
+- Port modular schema definitions, registry, blueprints and value objects from Xenios Schema, with TouristTrip registration and new WebSite/CollectionPage root schemas.
+- Introduce explicitly configured global, post-type, taxonomy, post-type-archive, posts-index and homepage mappings. Multiple instances of the same type retain independent IDs; references only target applicable, valid nodes.
+- Add visual mapping builder with nested properties, registered ACF raw fields/repeaters, list items, typed nested landmarks, safe transformers and local inherit/disable/replace/add actions in Classic, Gutenberg and term edit screens.
+- Store one optional non-autoloaded mapping option and sparse post/term overrides; no custom tables, runtime dependencies, crawling or background tasks.
+- Harden source restrictions, authorization/nonces, URL/price/date validation, protected content handling, stale central saves, recursion limits and safe JSON-LD encoding. No automatic migration of standalone schema mappings; suppress duplicate schema when standalone Xenios Schema is active.
+- PHP 8.1+ required for retained typed classes. Existing WordPress 6.0+ minimum and Docker baseline remain unchanged.
+- Add local PHP and JavaScript tests, real WordPress HTTP/storage integration assertions, and mapping guide. No changes to the established basic SEO behavior.
+
+Verification: 161 existing PHP checks and 65 schema checks pass locally, along with both Node smoke suites and packaging/syntax checks. Full Docker integration, native WordPress browser editing and live ACF Pro verification pending.
+
+## 1.0.4 — verified baseline (posts index SEO)
 
 - Support both native WordPress Reading modes: an assigned posts page and a homepage showing latest posts.
 - Reuse the assigned page's four SEO fields, automatic title/description fallbacks and featured image. Derive the latest-posts homepage title and description from site name and tagline, using the global social image and core robots defaults.
@@ -8,7 +20,7 @@
 - Exclude protected/non-public assigned pages, previews and unsupported queries. Never inherit metadata from a loop post. Support plain, pretty and index-permalink homepage pagination.
 - No new metadata keys, options, tables, dependencies or background jobs. Extend unit and real WordPress integration tests.
 
-Verification: 161 PHP unit checks, Gutenberg smoke, syntax and package checks passed locally. Docker integration and browser verification pending.
+Verification: 161 PHP unit checks, Gutenberg smoke, syntax and package checks passed locally. Full Docker suite passed (user-confirmed November 27, 2026). Manual browser verification not recorded.
 
 ## 1.0.3 — verified baseline (taxonomy SEO)
 

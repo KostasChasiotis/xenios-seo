@@ -1,0 +1,15 @@
+.xseo-schema-ui { max-width: 1050px; }
+.xseo-schema-mapping,.xseo-schema-inherited { background:#fff; border:1px solid #c3c4c7; margin:12px 0; padding:14px; }
+.xseo-schema-mapping summary { cursor:pointer; font-size:14px; font-weight:600; margin-bottom:12px; }
+.xseo-schema-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.xseo-schema-row strong { margin-right:auto; }
+.xseo-schema-control { display:flex; flex-wrap:wrap; gap:6px; flex-direction:column; margin:8px 0; flex:1; min-width:125px; }
+.xseo-schema-control > span { font-weight:500; }
+.xseo-schema-control input:not([type=checkbox]),.xseo-schema-control textarea,.xseo-schema-control select { width:100%; max-width:100%; box-sizing:border-box; }
+.xseo-schema-tree { border-left:2px solid #dcdcde; margin:8px 0; padding-left:12px; }
+.xseo-schema-field { border-bottom:1px solid #dcdcde; padding:8px 0; }
+.xseo-schema-field:last-child { border-bottom:0; }
+.xseo-schema-sources { display:flex; gap:12px; flex-wrap:wrap; }
+.xseo-schema-list-item { padding:10px; margin:8px 0; background:#f6f7f7; }
+.xseo-schema-list-item > button { margin-left:10px; }
+.xseo-schema-remove { color:#b32d2e!important; margin-top:10px!important; }

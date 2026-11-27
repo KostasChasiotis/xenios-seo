@@ -6,3 +6,5 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
 delete_option('xseo_default_thumbnail_id');
 
 delete_option('xseo_default_description');
+
+delete_option('xseo_schema_mappings');

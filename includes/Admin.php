@@ -212,6 +212,7 @@ class Admin
     { ?>
         <div class="wrap">
             <h1><?php echo esc_html__('Xenios SEO', 'xenios-seo'); ?></h1>
+            <p><a href="<?php echo esc_url(admin_url('options-general.php?page=xenios-seo-schema')); ?>"><?php echo esc_html__('Manage structured data mappings', 'xenios-seo'); ?></a></p>
             <form action="options.php" method="post">
                 <?php settings_fields('xseo');
                 do_settings_sections('xseo');

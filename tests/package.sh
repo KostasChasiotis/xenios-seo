@@ -6,7 +6,7 @@ trap 'rm -rf -- "$TEMP"' EXIT
 bash "$ROOT/package.sh" "$TEMP/plugin.zip"
 unzip -tq "$TEMP/plugin.zip"
 unzip -Z -1 "$TEMP/plugin.zip" > "$TEMP/list"
-for file in xenios-seo.php uninstall.php readme.txt includes/Meta.php includes/Frontend.php includes/Compat.php includes/Admin.php assets/admin.js; do
+for file in xenios-seo.php uninstall.php readme.txt includes/Meta.php includes/Frontend.php includes/Compat.php includes/Admin.php assets/admin.js includes/Schema/bootstrap.php includes/Schema/Core/SchemaManager.php includes/Schema/Schemas/TouristTrip.php assets/schema-admin.js assets/schema-admin.css; do
     grep -Fxq "xenios-seo/$file" "$TEMP/list" || { echo "FAIL: missing runtime file $file"; exit 1; }
 done
 # Validate each entry with Bash glob patterns, not grep/awk regexes.
