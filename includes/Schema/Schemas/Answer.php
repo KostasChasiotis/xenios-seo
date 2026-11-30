@@ -48,7 +48,7 @@ final class Answer extends Schema
                     key: 'text',
                     label: __('Answer Text', 'xenios-seo'),
                     type: FieldValueType::Text,
-                    google: Importance::Required,
+                    google: Importance::Optional,
                     schemaorg: Importance::Recommended,
                     placement: FieldPlacement::Primary,
                     description: __('The visible answer text.', 'xenios-seo')

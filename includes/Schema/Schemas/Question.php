@@ -48,7 +48,7 @@ final class Question extends Schema
                     key: 'name',
                     label: __('Question', 'xenios-seo'),
                     type: FieldValueType::Text,
-                    google: Importance::Required,
+                    google: Importance::Optional,
                     schemaorg: Importance::Recommended,
                     placement: FieldPlacement::Primary,
                     description: __('The visible FAQ question text.', 'xenios-seo')
@@ -57,7 +57,7 @@ final class Question extends Schema
                     key: 'acceptedAnswer',
                     label: __('Accepted Answer', 'xenios-seo'),
                     type: FieldValueType::Object,
-                    google: Importance::Required,
+                    google: Importance::Optional,
                     schemaorg: Importance::Recommended,
                     placement: FieldPlacement::Primary,
                     schema: Answer::slug(),

@@ -85,12 +85,26 @@ final class Product extends Schema
 					key: 'offers',
 					label: __('Offer', 'xenios-seo'),
 					type: FieldValueType::Object,
-					google: Importance::Required,
+					google: Importance::Recommended,
 					schemaorg: Importance::Recommended,
 					placement: FieldPlacement::Primary,
 					schema: Offer::slug(),
-					children: Offer::blueprint()->fields
+					children: Offer::blueprint()->fields,
+					description: __('Product snippets require a valid Offer, Review or Aggregate Rating in this plugin. Merchant listings require an Offer.', 'xenios-seo')
 				),
+				new SchemaField(
+					key: 'aggregateRating',
+					label: __('Aggregate Rating', 'xenios-seo'),
+					type: FieldValueType::Object,
+					google: Importance::Recommended,
+					schemaorg: Importance::Optional,
+					placement: FieldPlacement::Primary,
+					schema: AggregateRating::slug(),
+					children: AggregateRating::blueprint()->fields,
+					description: __('Optional product-specific rating summary. Map only genuine ratings visible on this page.', 'xenios-seo')
+				),
+				new SchemaField('review', 'Reviews', FieldValueType::ObjectList, Importance::Recommended, Importance::Optional,
+                    schema: NestedReview::slug(), loopable: true, children: NestedReview::blueprint()->fields, allowSingle: true),
 			]
 		);
 	}
@@ -103,15 +117,29 @@ final class Product extends Schema
 			$errors[] = 'Product requires a name.';
 		}
 
-		if (empty($data['offers']) || ! is_array($data['offers'])) {
-			$errors[] = 'Product requires offers.';
-		} else {
-			foreach ((new Offer())->validate($data['offers']) as $error) {
-				$errors[] = 'Offer: ' . $error;
-			}
+		if (! $this->validNested(new Offer(), $data['offers'] ?? null)
+			&& ! $this->validNested(new AggregateRating(), $data['aggregateRating'] ?? null) && $this->reviews($data) === []) {
+			$errors[] = 'Product requires a valid Offer, Review or AggregateRating.';
 		}
 
 		return $errors;
+	}
+
+	private function reviews(array $data): array
+    {
+        $reviews = $data['review'] ?? [];
+        if (! is_array($reviews)) { return []; }
+        if (! array_is_list($reviews)) { $reviews = [$reviews]; }
+        $valid = [];
+        foreach ($reviews as $review) {
+            if (is_array($review) && ($node = (new NestedReview())->assemble($review)) !== null) { $valid[] = $node; }
+        }
+        return $valid;
+    }
+
+    private function validNested(Schema $schema, mixed $value): bool
+	{
+		return is_array($value) && $schema->validate($value) === [];
 	}
 
 	public function assemble(array $data): ?array
@@ -120,18 +148,20 @@ final class Product extends Schema
 			return null;
 		}
 
-		$offer = $this->nested(new Offer(), $data['offers']);
-
-		if ($offer === null) {
-			return null;
-		}
-
 		$node = [
 			'@context' => 'https://schema.org',
 			'@type'    => self::type(),
 			'name'     => $this->cleanText($data['name']),
-			'offers'   => $offer,
 		];
+
+		foreach (['offers' => new Offer(), 'aggregateRating' => new AggregateRating()] as $key => $schema) {
+			if ($this->validNested($schema, $data[$key] ?? null)) {
+				$child = $this->nested($schema, $data[$key]);
+				if ($child !== null) { $node[$key] = $child; }
+			}
+		}
+		if (($reviews = $this->reviews($data)) !== []) { $node['review'] = $reviews; }
+        if (! isset($node['offers']) && ! isset($node['aggregateRating']) && ! isset($node['review'])) { return null; }
 
 		foreach (['description', 'url'] as $key) {
 			$value = $this->cleanText($data[$key] ?? '');

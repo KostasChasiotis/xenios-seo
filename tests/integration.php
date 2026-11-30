@@ -537,6 +537,104 @@ $_GET=[];ob_start();$schema_admin::settings();$schema_list_html=ob_get_clean();
 $t->check(str_contains($schema_list_html,'xseo-schema-table') && str_contains($schema_list_html,'Add New Schema'),'Schema settings show WordPress-style mapping list');
 $t->check(str_contains($schema_list_html,'product-http') && str_contains($schema_list_html,'org-http1') && str_contains($schema_list_html,'All supported pages'),'Mapping list shows existing mappings and scope');
 $t->check(!str_contains($schema_list_html,'xseo-schema-state'),'List does not initialize any field editor');
+
+$t->check(str_contains($schema_list_html,'Import / Export') && str_contains($schema_list_html,'view=transfer'),'Mapping list links to transfer screen');
+$_GET=['view'=>'transfer'];ob_start();$schema_admin::settings();$schema_transfer_html=ob_get_clean();
+$t->check(str_contains($schema_transfer_html,'xseo_export_schemas') && str_contains($schema_transfer_html,'xseo_import_schemas') && str_contains($schema_transfer_html,'multipart/form-data'),'Native transfer forms use download and upload actions');
+$t->check(str_contains($schema_transfer_html,wp_create_nonce('xseo_schema_export')) && str_contains($schema_transfer_html,wp_create_nonce('xseo_schema_import')),'Both transfer forms have operation-specific nonces');
+$t->check(str_contains($schema_transfer_html,$schema_repo::revision($schema_central)) && str_contains($schema_transfer_html,'xseo_retain_site_ids'),'Import form carries revision and optional same-database mode');
+$t->check(!str_contains($schema_transfer_html,'xseo-schema-state'),'Transfer screen does not initialize schema editor');
+$t->same($schema_central,$schema_repo::all(),'Transfer screen has no write side effects');
+
+// Real admin-post HTTP endpoints: create disposable authenticated sessions using core cookie APIs.
+function xseo_transfer_session(int $userId): array {
+    $previousUser = get_current_user_id();
+    $previousCookies = $_COOKIE;
+    try {
+        wp_set_current_user($userId);
+        $expiry = time()+3600;
+        $token = WP_Session_Tokens::get_instance($userId)->create($expiry);
+        $auth = wp_generate_auth_cookie($userId,$expiry,'auth',$token);
+        $loggedIn = wp_generate_auth_cookie($userId,$expiry,'logged_in',$token);
+        $_COOKIE[LOGGED_IN_COOKIE] = $loggedIn;
+        return ['cookie'=>AUTH_COOKIE.'='.rawurlencode($auth).'; '.LOGGED_IN_COOKIE.'='.rawurlencode($loggedIn),
+            'export'=>wp_create_nonce('xseo_schema_export'),'import'=>wp_create_nonce('xseo_schema_import'),'preview'=>wp_create_nonce('xseo_schema_preview')];
+    } finally {
+        $_COOKIE = $previousCookies;
+        wp_set_current_user($previousUser);
+    }
+}
+function xseo_transfer_request(array $session, array $fields, ?string $json = null): array {
+    $headers=['Cookie'=>$session['cookie']];
+    if ($json !== null) {
+        $boundary='xseo-test-'.bin2hex(random_bytes(16));
+        $body='';
+        foreach ($fields as $key=>$value) { $body.="--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n"; }
+        $body.="--$boundary\r\nContent-Disposition: form-data; name=\"xseo_schema_file\"; filename=\"mappings.json\"\r\nContent-Type: application/json\r\n\r\n$json\r\n--$boundary--\r\n";
+        $headers['Content-Type']='multipart/form-data; boundary='.$boundary;
+    } else {
+        $body=$fields;
+    }
+    $response=wp_remote_post(admin_url('admin-post.php'),['headers'=>$headers,'body'=>$body,'redirection'=>0,'timeout'=>25]);
+    if (is_wp_error($response)) { throw new RuntimeException($response->get_error_message()); }
+    return $response;
+}
+$schema_transfer=\XeniosSEO\Schema\Core\MappingTransfer::class;
+$transfer_session=xseo_transfer_session((int)$admin->ID);
+$transfer_subscriber=xseo_transfer_session((int)$subscriber);
+$export_response=xseo_transfer_request($transfer_session,['action'=>'xseo_export_schemas','_wpnonce'=>$transfer_session['export']]);
+$t->same(200,wp_remote_retrieve_response_code($export_response),'Authorized HTTP JSON export succeeds');
+$t->check(str_contains((string)wp_remote_retrieve_header($export_response,'content-type'),'application/json'),'Export is JSON content');
+$t->check(str_contains((string)wp_remote_retrieve_header($export_response,'content-disposition'),'xenios-seo-schema-mappings.json'),'Export is a downloadable JSON attachment');
+$t->same($schema_transfer::export($schema_central),wp_remote_retrieve_body($export_response),'HTTP export includes exact central definitions only');
+$export_denied=xseo_transfer_request($transfer_session,['action'=>'xseo_export_schemas','_wpnonce'=>'invalid']);
+$t->same(403,wp_remote_retrieve_response_code($export_denied),'HTTP export requires valid nonce');
+$export_denied=xseo_transfer_request($transfer_subscriber,['action'=>'xseo_export_schemas','_wpnonce'=>$transfer_subscriber['export']]);
+$t->same(403,wp_remote_retrieve_response_code($export_denied),'HTTP export requires manage_options');
+$import_org=$schema_org;$import_org['id']='import-org1';$import_org['name']='Imported Organization';
+$import_product=$schema_product;$import_product['id']='import-prod1';$import_product['name']='Imported Product';$import_product['fields']['offers']['children']['seller']['reference']='import-org1';
+$import_defs=$schema_config::mappings([$schema_org,$import_org,$import_product]);
+$import_json=$schema_transfer::export($import_defs);
+$import_fields=['action'=>'xseo_import_schemas','_wpnonce'=>$transfer_session['import'],'xseo_schema_revision'=>$schema_repo::revision($schema_central)];
+$transfer_local=['product-http'=>['action'=>'disable']];
+$schema_repo::saveLocal(get_post($schema_fixture_id),$transfer_local);
+$import_denied=xseo_transfer_request($transfer_subscriber,array_merge($import_fields,['_wpnonce'=>$transfer_subscriber['import']]),$import_json);
+$t->same(403,wp_remote_retrieve_response_code($import_denied),'HTTP import requires manage_options');
+$import_denied=xseo_transfer_request($transfer_session,array_merge($import_fields,['_wpnonce'=>'invalid']),$import_json);
+$t->same(403,wp_remote_retrieve_response_code($import_denied),'HTTP import requires valid nonce');
+$import_bad=xseo_transfer_request($transfer_session,$import_fields,'invalid JSON');
+$t->same(400,wp_remote_retrieve_response_code($import_bad),'HTTP malformed import rejected');
+wp_cache_delete($schema_repo::OPTION,'options');
+$t->same($schema_central,$schema_repo::all(),'Unauthorized and malformed uploads preserve all mappings');
+$import_response=xseo_transfer_request($transfer_session,$import_fields,$import_json);
+$t->same(302,wp_remote_retrieve_response_code($import_response),'HTTP multipart import redirects after save');
+$import_location=(string)wp_remote_retrieve_header($import_response,'location');
+$t->check(str_contains($import_location,'updated=imported') && str_contains($import_location,'added=2') && str_contains($import_location,'skipped=1') && str_contains($import_location,'reset=2'),'Import redirect reports added skipped and cleared counts');
+wp_cache_delete($schema_repo::OPTION,'options');
+$import_saved=$schema_repo::all();
+$t->same($schema_central,array_intersect_key($import_saved,$schema_central),'HTTP import preserves existing mappings');
+$t->same(false,$import_saved['import-org1']['enabled']??null,'HTTP imported Organization disabled');
+$t->same(false,$import_saved['import-prod1']['enabled']??null,'HTTP imported Product disabled');
+$t->same('', $import_saved['import-org1']['fields']['logo']['source']['value']??null,'HTTP imported static attachment ID cleared');
+$t->same([], $import_saved['import-prod1']['fields']['image']['source']['value']??null,'HTTP imported static gallery IDs cleared');
+$t->same('import-org1',$import_saved['import-prod1']['fields']['offers']['children']['seller']['reference']??null,'HTTP imported reference preserved');
+$t->same($transfer_local,$schema_repo::local(get_post($schema_fixture_id)),'HTTP import leaves local overrides untouched');
+$t->check(!array_key_exists($schema_repo::OPTION,wp_load_alloptions(true)),'HTTP import keeps configuration non-autoloaded');
+$stale=xseo_transfer_request($transfer_session,$import_fields,$import_json);
+$t->same(400,wp_remote_retrieve_response_code($stale),'HTTP import rejects stale revision');
+$import_fields['xseo_schema_revision']=$schema_repo::revision($import_saved);
+$repeat_response=xseo_transfer_request($transfer_session,$import_fields,$import_json);
+$t->same(302,wp_remote_retrieve_response_code($repeat_response),'HTTP repeated import succeeds as a no-op');
+$t->check(str_contains((string)wp_remote_retrieve_header($repeat_response,'location'),'added=0'),'Repeated import adds no duplicate mappings');
+$conflicting_defs=$import_defs;$conflicting_defs['import-org1']['name']='Conflicting Organization';
+$conflict_response=xseo_transfer_request($transfer_session,$import_fields,$schema_transfer::export($conflicting_defs));
+$t->same(400,wp_remote_retrieve_response_code($conflict_response),'HTTP conflicting mapping import rejected');
+wp_cache_delete($schema_repo::OPTION,'options');
+$t->same($import_saved,$schema_repo::all(),'HTTP rejected and repeated imports leave configuration unchanged');
+// Restore prior fixture configuration; subsequent tests exercise the original graph.
+$schema_repo::save($schema_central);
+$schema_repo::saveLocal(get_post($schema_fixture_id),[]);
+
 $_GET=['view'=>'edit','mapping'=>'product-http'];ob_start();$schema_admin::settings();$schema_edit_html=ob_get_clean();
 preg_match('~<script type="application/json" class="xseo-schema-state">(.*?)</script>~s',$schema_edit_html,$schema_state_match);
 $schema_edit_state=json_decode($schema_state_match[1]??'null',true);
@@ -548,6 +646,8 @@ $schema_offer_fields=array_column($schema_product_fields['offers']['children']??
 $t->same(12,count($schema_offer_fields['availability']['choices']??[]),'Editor exposes all 12 availability enum choices');
 $t->same('EUR',$schema_offer_fields['priceCurrency']['choices']['EUR']??null,'Nested currency dropdown choices are available in WordPress editor state');
 $t->same('image_list',$schema_product_fields['image']['type']??null,'Editor exposes native image-list field type');
+$t->same('aggregate_rating',$schema_product_fields['aggregateRating']['schema']??null,'Product editor exposes typed AggregateRating');
+$t->same(['ratingValue','ratingCount','reviewCount','bestRating','worstRating'],array_column($schema_product_fields['aggregateRating']['children']??[],'key'),'Product editor exposes five AggregateRating fields');
 $t->check(str_contains($schema_edit_html,wp_create_nonce('xseo_schema_settings_edit_product-http')),'Edit form nonce is bound to mapping and operation');
 $_GET=['view'=>'add'];ob_start();$schema_admin::settings();$schema_add_html=ob_get_clean();
 $t->check(str_contains($schema_add_html,'name="schema"') && str_contains($schema_add_html,'TouristTrip'),'Add screen offers registered schema types');
@@ -583,10 +683,124 @@ $t->same(['@id'=>$schema_org_id], $schema_nodes[$schema_product_id]['offers']['s
 $t->same(['@id'=>$schema_org_id], $schema_nodes[$schema_trip_id]['provider'] ?? null, 'HTTP TouristTrip references global Organization');
 $t->same(2, count(array_filter($schema_nodes, fn($node)=>$node['@type']==='TouristTrip')), 'HTTP two independent TouristTrip instances');
 $t->check(!metadata_exists('post',$schema_fixture_id,$schema_repo::META), 'Inherited schemas require no per-post metadata');
+// Preview uses a separate authenticated read-only AJAX endpoint and current unsaved editor data.
+$t->same('edit',$schema_edit_state['preview']['operation']??null,'Edit screen exposes preview operation');
+$t->same('add',$schema_new_state['preview']['operation']??null,'Add screen exposes preview operation');
+function xseo_preview_request(array $session,array $fields): array {
+    $response=wp_remote_post(admin_url('admin-ajax.php'),['headers'=>['Cookie'=>$session['cookie']??''],
+        'body'=>array_merge(['action'=>'xseo_schema_preview','nonce'=>$session['preview']??''],$fields),'redirection'=>0,'timeout'=>25]);
+    if(is_wp_error($response)){throw new RuntimeException($response->get_error_message());}
+    return ['code'=>wp_remote_retrieve_response_code($response),'body'=>json_decode(wp_remote_retrieve_body($response),true)];
+}
+function xseo_preview_storage(): array {
+    global $wpdb;
+    $opt=$wpdb->esc_like('xseo_').'%';$meta=$wpdb->esc_like('_xseo_').'%';
+    return [
+        $wpdb->get_results($wpdb->prepare("SELECT * FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s ORDER BY option_id",$opt,'%xseo%'),ARRAY_A),
+        $wpdb->get_results($wpdb->prepare("SELECT * FROM {$wpdb->postmeta} WHERE meta_key LIKE %s ORDER BY meta_id",$meta),ARRAY_A),
+        $wpdb->get_results($wpdb->prepare("SELECT * FROM {$wpdb->termmeta} WHERE meta_key LIKE %s ORDER BY meta_id",$meta),ARRAY_A),
+    ];
+}
+$draft_preview_id=fixture(['post_title'=>'Private preview fixture','post_status'=>'draft']);
+$preview_storage_before=xseo_preview_storage();
+$preview_fields=['task'=>'generate','kind'=>'post','sample'=>(string)$schema_fixture_id,'type'=>'post','revision'=>$schema_repo::revision($schema_central),'operation'=>'edit','mapping'=>'product-http','payload'=>wp_json_encode([$schema_central['product-http']])];
+$preview_response=xseo_preview_request($transfer_session,$preview_fields);
+$t->same(200,$preview_response['code'],'Authenticated AJAX preview succeeds');
+$t->same(true,$preview_response['body']['success']??null,'Preview returns JSON success');
+$t->same($schema_product_id,$preview_response['body']['data']['selected']??null,'Preview selected mapping has real graph ID');
+$t->same(array_values($schema_nodes),$preview_response['body']['data']['graph']['@graph']??null,'Saved mapping preview equals actual HTTP frontend graph');
+$unsaved_preview=$schema_central['product-http'];$unsaved_preview['fields']['name']=$schema_static('Unsaved product name');$unsaved_preview['fields']['offers']['children']['availability']=$schema_static('Bad value');
+$preview_changed=xseo_preview_request($transfer_session,array_merge($preview_fields,['payload'=>wp_json_encode([$unsaved_preview])]));
+$preview_changed_nodes=array_column($preview_changed['body']['data']['graph']['@graph']??[],null,'@id');
+$t->same('Unsaved product name',$preview_changed_nodes[$schema_product_id]['name']??null,'Unsaved field changes included in AJAX preview');
+$t->check(!isset($preview_changed_nodes[$schema_product_id]['offers']['availability']),'Invalid optional property omitted in preview');
+$t->check(str_contains(wp_json_encode($preview_changed['body']['data']['status']??[]),'offers.availability'),'Preview explains omitted nested mapping');
+$t->same('Structured fixture',schema_http_nodes($schema_fixture_url)[$schema_product_id]['name']??null,'Unsaved preview does not change public graph');
+$preview_search=xseo_preview_request($transfer_session,['task'=>'search','kind'=>'post','type'=>'post','query'=>(string)$schema_fixture_id]);
+$t->same([$schema_fixture_id],array_column($preview_search['body']['data']['samples']??[],'id'),'AJAX sample search supports exact public content ID');
+$preview_search=xseo_preview_request($transfer_session,['task'=>'search','kind'=>'post','type'=>'post','query'=>(string)$protected]);
+$t->same([],$preview_search['body']['data']['samples']??null,'Protected content excluded from sample search');
+$preview_search=xseo_preview_request($transfer_session,['task'=>'search','kind'=>'term','type'=>'category','query'=>(string)$category_id]);
+$t->same([$category_id],array_column($preview_search['body']['data']['samples']??[],'id'),'AJAX term sample search supports exact ID');
+foreach([$draft_preview_id,$protected] as $rejected_sample){
+    $response=xseo_preview_request($transfer_session,array_merge($preview_fields,['sample'=>(string)$rejected_sample]));
+    $t->same(400,$response['code'],'Preview rejects unpublished/protected sample '.$rejected_sample);
+}
+$preview_term=xseo_preview_request($transfer_session,array_merge($preview_fields,['kind'=>'term','sample'=>(string)$category_id,'type'=>'category']));
+$t->same(array_values(schema_http_nodes($category_url)),$preview_term['body']['data']['graph']['@graph']??null,'Term preview uses actual frontend graph and scope');
+$t->same(null,$preview_term['body']['data']['selected']??null,'Post-type mapping is inapplicable to term sample');
+$preview_index=xseo_preview_request($transfer_session,array_merge($preview_fields,['kind'=>'index','sample'=>'','type'=>'']));
+$t->same(array_values(schema_http_nodes($posts_page_url)),$preview_index['body']['data']['graph']['@graph']??null,'Assigned posts page preview uses index graph');
+$preview_home=xseo_preview_request($transfer_session,array_merge($preview_fields,['kind'=>'homepage','sample'=>'','type'=>'']));
+$t->same(array_values(schema_http_nodes(home_url('/'))),$preview_home['body']['data']['graph']['@graph']??null,'Static homepage preview uses homepage graph');
+$t->same(403,xseo_preview_request($transfer_session,array_merge($preview_fields,['nonce'=>'invalid']))['code'],'Invalid preview nonce rejected');
+$t->same(403,xseo_preview_request($transfer_subscriber,$preview_fields)['code'],'Subscriber denied preview even with nonce');
+$t->same(400,xseo_preview_request([],$preview_fields)['code'],'Anonymous preview action unavailable');
+$t->same(400,xseo_preview_request($transfer_session,array_merge($preview_fields,['revision'=>'stale']))['code'],'Stale preview configuration rejected');
+$t->same(400,xseo_preview_request($transfer_session,array_merge($preview_fields,['payload'=>'not JSON']))['code'],'Malformed preview JSON rejected');
+$t->same($preview_storage_before,xseo_preview_storage(),'Preview search, generation and errors leave all Xenios options and metadata byte-for-byte unchanged');
+$schema_repo::saveLocal(get_post($schema_fixture_id),['product-http'=>['action'=>'disable']]);
+$preview_local_before=xseo_preview_storage();
+$preview_disabled=xseo_preview_request($transfer_session,$preview_fields);
+$t->same(null,$preview_disabled['body']['data']['selected']??null,'AJAX preview respects saved local disable');
+$t->same(array_values(schema_http_nodes($schema_fixture_url)),$preview_disabled['body']['data']['graph']['@graph']??null,'Local override preview equals actual frontend');
+$t->same($preview_local_before,xseo_preview_storage(),'Preview leaves local override storage intact');
+$schema_repo::saveLocal(get_post($schema_fixture_id),[]);
 $invalid_enum_mappings=$schema_central;$invalid_enum_mappings['product-http']['fields']['offers']['children']['availability']=$schema_static('https://example.test/NotAvailability');
 $schema_repo::save($schema_config::mappings($invalid_enum_mappings));
 $invalid_enum_nodes=schema_http_nodes($schema_fixture_url);
 $t->check(isset($invalid_enum_nodes[$schema_product_id]['offers']['price']) && !isset($invalid_enum_nodes[$schema_product_id]['offers']['availability']),'HTTP invalid optional enum omitted without suppressing Product or Offer');
+$rating_mappings=$schema_central;
+$rating_mappings['product-http']['fields']['aggregateRating']=['mode'=>'object','children'=>['ratingValue'=>$schema_static('4.8'),'reviewCount'=>$schema_static('125')]];
+$schema_repo::save($schema_config::mappings($rating_mappings));
+$rating_nodes=schema_http_nodes($schema_fixture_url);
+$t->same(['@type'=>'AggregateRating','ratingValue'=>4.8,'reviewCount'=>125],$rating_nodes[$schema_product_id]['aggregateRating']??null,'HTTP Product emits typed nested AggregateRating');
+$t->same('59.50',$rating_nodes[$schema_product_id]['offers']['price']??null,'HTTP rating preserves Offer');
+$rating_mappings['product-http']['fields']['aggregateRating']['children']['reviewCount']=$schema_static('2.5');
+$schema_repo::save($schema_config::mappings($rating_mappings));
+$rating_nodes=schema_http_nodes($schema_fixture_url);
+$t->check(isset($rating_nodes[$schema_product_id]['offers']) && !isset($rating_nodes[$schema_product_id]['aggregateRating']),'HTTP invalid fractional count omits only rating');
+$rating_mappings['product-http']['fields']['aggregateRating']['children']['reviewCount']=$schema_static('125');
+unset($rating_mappings['product-http']['fields']['offers']);
+$schema_repo::save($schema_config::mappings($rating_mappings));
+$rating_nodes=schema_http_nodes($schema_fixture_url);
+$t->check(isset($rating_nodes[$schema_product_id]['aggregateRating']) && !isset($rating_nodes[$schema_product_id]['offers']),'HTTP Product can render with rating and no Offer');
+// Expanded schema families: test persisted config through a real HTTP render.
+$schema_object = fn($fields) => ['mode'=>'object','children'=>$fields];
+$schema_items = fn($rows) => ['mode'=>'items','items'=>$rows];
+$schema_ref = fn($id) => ['mode'=>'reference','reference'=>$id];
+$business_address = $schema_object(['streetAddress'=>$schema_static('10 Main Street'),'addressLocality'=>$schema_static('Kalambaka'),'addressCountry'=>$schema_static('GR')]);
+$business_hours = $schema_items([['dayOfWeek'=>$schema_static(['Monday','Tuesday']),'opens'=>$schema_static('18:00'),'closes'=>$schema_static('01:30')]]);
+$restaurant_http = $schema_mapping('restaurant-http','restaurant',['name'=>$schema_static('Restaurant fixture'),'address'=>$business_address,'image'=>$schema_static([(string)$featured]),'openingHoursSpecification'=>$business_hours,'menu'=>$schema_static('https://example.test/menu'),'servesCuisine'=>$schema_static(['Greek','Mediterranean'])]);
+$article_http = $schema_mapping('article-http1','article',['headline'=>$schema_source('post_field','post_title'),'datePublished'=>$schema_source('post_field','post_date'),'dateModified'=>$schema_source('post_field','post_modified'),'image'=>$schema_static([(string)$featured]),'author'=>$schema_items([['name'=>$schema_static('Writer'),'@type'=>$schema_static('Person')],['name'=>$schema_static('Agency'),'@type'=>$schema_static('Organization')]]),'publisher'=>$schema_ref('restaurant-http')],'post_type','post');
+$breadcrumbs_http = $schema_mapping('crumb-http01','breadcrumb_list',['itemListElement'=>$schema_items([['name'=>$schema_static('Home'),'item'=>$schema_source('site_option','home')],['name'=>$schema_source('post_field','post_title')]])],'post_type','post');
+$review_http = $schema_mapping('review-http1','review',['itemReviewed'=>$schema_ref('restaurant-http'),'author'=>$schema_object(['name'=>$schema_static('Reviewer')]),'reviewRating'=>$schema_object(['ratingValue'=>$schema_static('4.5')]),'datePublished'=>$schema_static('2026-11-01')],'post_type','post');
+$service_http = $schema_mapping('service-http','service',['name'=>$schema_static('Dinner service'),'provider'=>$schema_ref('restaurant-http'),'areaServed'=>$schema_static(['Kalambaka','Trikala'])]);
+$family_config = $schema_config::mappings([$restaurant_http,$article_http,$breadcrumbs_http,$review_http,$service_http]);
+$schema_repo::save($family_config);
+$t->same($family_config,$schema_repo::all(),'New schema families persist without a new storage mechanism');
+$family_nodes = array_column(schema_http_nodes($schema_fixture_url),null,'@type');
+$t->same('Restaurant fixture',$family_nodes['Restaurant']['name']??null,'HTTP Restaurant subtype');
+$t->same('PostalAddress',$family_nodes['Restaurant']['address']['@type']??null,'HTTP LocalBusiness inherited address');
+$t->same(['https://schema.org/Monday','https://schema.org/Tuesday'],$family_nodes['Restaurant']['openingHoursSpecification'][0]['dayOfWeek']??null,'HTTP multi-day opening hours');
+$t->same('01:30:00',$family_nodes['Restaurant']['openingHoursSpecification'][0]['closes']??null,'HTTP overnight opening hours');
+$t->same(wp_get_attachment_image_url($featured,'full'),$family_nodes['Restaurant']['image'][0]??null,'HTTP restaurant attachment ID resolves to image URL');
+$t->same(['Person','Organization'],array_column($family_nodes['Article']['author']??[],'@type'),'HTTP mixed Article authors');
+$t->same(get_post_time(DATE_W3C,false,get_post($schema_fixture_id)),$family_nodes['Article']['datePublished']??null,'HTTP published timestamp preserves WordPress timezone');
+$t->same(get_post_modified_time(DATE_W3C,false,get_post($schema_fixture_id)),$family_nodes['Article']['dateModified']??null,'HTTP modified timestamp preserves WordPress timezone');
+$t->same(['@id'=>home_url('/').'#xseo-restaurant-http'],$family_nodes['Article']['publisher']??null,'HTTP Article publisher references Organization subtype');
+$t->same([1,2],array_column($family_nodes['BreadcrumbList']['itemListElement']??[],'position'),'HTTP breadcrumbs have ordered positions');
+$t->same(home_url('/'),$family_nodes['BreadcrumbList']['itemListElement'][0]['item']??null,'HTTP breadcrumb homepage URL');
+$t->check(isset($family_nodes['BreadcrumbList']['itemListElement'][1])&&!isset($family_nodes['BreadcrumbList']['itemListElement'][1]['item']),'HTTP last breadcrumb can omit URL');
+$t->same(4.5,$family_nodes['Review']['reviewRating']['ratingValue']??null,'HTTP standalone Review rating');
+$t->same(['@id'=>home_url('/').'#xseo-restaurant-http'],$family_nodes['Review']['itemReviewed']??null,'HTTP reviewed item reference');
+$t->same(['@id'=>home_url('/').'#xseo-restaurant-http'],$family_nodes['Service']['provider']??null,'HTTP service provider reference');
+$family_config['restaurant-http']['fields']['address']=$schema_object([]);
+$schema_repo::save($family_config);
+$family_nodes = array_column(schema_http_nodes($schema_fixture_url),null,'@type');
+$t->check(!isset($family_nodes['Restaurant'])&&!isset($family_nodes['Review']),'HTTP incomplete business and dependent Review suppressed');
+$t->check(isset($family_nodes['Article'])&&!isset($family_nodes['Article']['publisher']),'HTTP invalid optional publisher reference omitted');
+
 $schema_repo::save($schema_central);
 // Native metabox uses the same data-driven editor for Classic and Gutenberg.
 ob_start(); $schema_admin::postEditor(get_post($schema_fixture_id)); $schema_ui = ob_get_clean();

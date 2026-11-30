@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.1.3
+Stable tag: 1.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,7 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 * Edit title, description, canonical and noindex for existing categories, tags and public, viewable custom taxonomy terms in their native edit screens. Term archives use the global social image and self-canonical pagination.
 * The posts index uses the assigned posts page's existing SEO fields and featured image, or site name, tagline and global social image for the latest-posts homepage. Both use pagination-aware canonicals and titles.
 * Configurable Schema.org graphs: global and conditional mappings, independent instances, nested fields, references, ACF repeaters and local post/term overrides. No automatic schema until a mapping is enabled.
+* Import/export central schema mappings as versioned JSON. New mappings are disabled and existing mappings are not overwritten.
 * Known conflicting SEO plugins take precedence; the standalone Xenios Schema plugin suppresses Xenios SEO structured data while active.
 
 == Installation ==
@@ -34,6 +35,22 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.2.2 =
+* Add on-demand, stateless JSON-LD preview in the central mapping editor, with saved public content selection, unsaved field changes, effective graph, validation messages and copy.
+* No preview settings, metadata, transients or persistent preview cache.
+
+= 1.2.1 =
+* Add admin-only JSON import/export for central schema mappings; preserve IDs and references, merge without overwriting, and review new mappings before enabling.
+* Clear static media/post IDs by default; retain them explicitly for the same database. No new storage.
+
+= 1.2.0 =
+* Add LocalBusiness, TravelAgency, Restaurant, LodgingBusiness, Hotel, Article, NewsArticle, BreadcrumbList, Service and Review. Extend Organization, BlogPosting, Person and Product.
+* Shared business and article definitions, multiple authors, opening hours, nested reviews and subtype references. Preserve existing mappings and storage.
+* Update FAQ guidance after Google removed FAQ rich results.
+
+= 1.1.4 =
+* Add nested Product AggregateRating with static and dynamic data sources. Validate rating scale and integer counts; allow Product with a valid Offer or AggregateRating.
 
 = 1.1.3 =
 * Full-width mapping editor, native Media Library for static images and lists, and schema-defined availability/currency dropdowns with dynamic sources retained.

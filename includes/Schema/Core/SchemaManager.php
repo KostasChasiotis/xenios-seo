@@ -24,28 +24,29 @@ final class SchemaManager
         }
         return true;
     }
-    public static function graph(array $mappings, array $context): array {
+    public static function graph(array $mappings, array $context, ?callable $diagnostic = null): array {
         $resolver = new MappingResolver();
         $nodes = $resolved = $visiting = [];
-        $build = function (string $id) use (&$build, &$nodes, &$resolved, &$visiting, $mappings, $context, $resolver): ?array {
+        $build = function (string $id) use (&$build, &$nodes, &$resolved, &$visiting, $mappings, $context, $resolver, $diagnostic): ?array {
             if (array_key_exists($id, $resolved)) { return $resolved[$id]; }
             if (isset($visiting[$id]) || ! isset($mappings[$id]) || count($visiting) > 12) { return null; }
             $mapping = $mappings[$id];
             $schema = SchemaRegistry::get($mapping['schema']);
-            if (! $schema) { return null; }
+            if (! $schema) { if ($diagnostic) { $diagnostic($id, ['Schema definition is unavailable.']); } return null; }
             $visiting[$id] = true;
             try {
                 // A reference is resolved only from a valid, active mapping of the expected schema.
                 $data = $resolver->resolve($mapping['fields'], $schema::blueprint()->fields, $context,
                     function ($target, $expected) use (&$build, $mappings) {
-                        if (! isset($mappings[$target]) || ($expected && $mappings[$target]['schema'] !== $expected)) { return null; }
+                        if (! isset($mappings[$target]) || ($expected && ! SchemaRegistry::accepts($expected, $mappings[$target]['schema']))) { return null; }
                         $result = $build($target);
                         if (! $result) { return null; }
                         return $expected ? $result['data'] + ['__xseo_ref' => $result['node']['@id']] : ['@id' => $result['node']['@id']];
                     });
-                if ($schema->validate($data) !== []) { return $resolved[$id] = null; }
+                $errors = $schema->validate($data);
+                if ($errors !== []) { if ($diagnostic) { $diagnostic($id, $errors); } return $resolved[$id] = null; }
                 $node = $schema->assemble($data);
-                if (! is_array($node) || empty($node['@type'])) { return $resolved[$id] = null; }
+                if (! is_array($node) || empty($node['@type'])) { if ($diagnostic) { $diagnostic($id, ['No valid schema node could be assembled.']); } return $resolved[$id] = null; }
                 $rewrite = function (array $value) use (&$rewrite): array {
                     unset($value['@context'], $value['__xseo_ref']);
                     foreach ($value as $key => $child) { if (is_array($child)) { $value[$key] = $rewrite($child); } }
@@ -61,6 +62,7 @@ final class SchemaManager
                 return $resolved[$id] = ['data' => $data, 'node' => $node];
             } catch (\Throwable $error) {
                 // A malformed mapping or extension must not break the public page.
+                if ($diagnostic) { $diagnostic($id, ['Schema resolution failed or exceeded its limit.']); }
                 return $resolved[$id] = null;
             } finally { unset($visiting[$id]); }
         };

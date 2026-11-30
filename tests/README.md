@@ -13,6 +13,8 @@ Run `./test.sh` from the repository root. All automated suites are repository-ow
 
 The integration suite will not run outside the local bootstrap-marked test environment. `test.sh` creates fresh disposable volumes for each run, writes `results.md` and returns a nonzero exit code on any failing selected suite or failed cleanup.
 
+Preview regression tests cover unsaved mapping resolution, context/permissions, graph equivalence, missing values, stale responses, and read-only HTTP calls with before/after Xenios storage snapshots.
+
 ## Manual browser release checks
 
 The Node smoke test is not an actual browser or React/WordPress runtime. Use `make up` to verify the following before a release:
@@ -23,6 +25,7 @@ The Node smoke test is not an actual browser or React/WordPress runtime. Use `ma
 - Posts index: assign a static homepage and a posts page in Settings > Reading. Edit the posts page SEO fields and featured image, inspect its first and second page head tags, and clear the controls. Switch to latest-posts homepage and verify site name, tagline, global image, canonical pagination and core indexing restrictions.
 - Settings: choose an existing or uploaded image via Media Library, save and reopen, change it, remove it and save; confirm featured-image priority and the fallback on a page without a featured image.
 - Schema mappings: from the list, create multiple mappings for one CPT and global Organization. Edit one mapping, confirm others remain unchanged, disable/enable it, and delete a temporary mapping through its confirmation screen. Save/reopen fields, references and manual lists; verify a single JSON-LD graph on posts, terms, archives and indexes. Test local inherit/disable/replace/add/clear in both editors and term forms; collapse one local mapping and add/remove another without reopening the first; save twice without reloading in Gutenberg. Check existing mappings after changing settings and clearing options.
+- JSON-LD preview: search for a public post/term, select it, edit an unsaved field and generate a preview. Switch between the node and graph, copy JSON-LD, inspect missing required/mapped properties, try a disabled mapping and local override, reload without saving and verify persisted mappings did not change.
 - Real ACF Pro: use the website's actual Product price, FAQ repeater, itinerary repeater, gallery and relationship fields. Confirm raw ACF field keys/names and actual rendered graph against visible content. No ACF Pro installation is bundled in the automated Docker suite.
 - Confirm the production ZIP can be uploaded and activated in a clean WordPress site; verify behavior with the site's theme and any installed SEO plugin.
 

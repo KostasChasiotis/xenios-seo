@@ -1,5 +1,41 @@
 # Xenios SEO versions
 
+## 1.2.2 — stateless JSON-LD preview
+
+- Add authenticated, nonce-protected, on-demand AJAX sample search and preview in central mapping add/edit screens. Uses saved public posts, terms, homepage, posts index and first-page post type archives; rejects private/protected/unreadable content. No automatic requests while editing.
+- Apply unsaved single-mapping changes in memory using existing revision/config validation, effective mappings, stored local overrides and the actual graph renderer. View selected node or complete graph; copy JSON-LD and inspect engine validation errors and mapped property omissions. Stale responses are discarded after edits.
+- No new settings, metadata, transients, persistent preview caches or database writes by the preview code. No external HTTP requests or frontend preview assets. WordPress/third-party hooks and ordinary caches remain outside the plugin’s control. Archive title uses type label/site name as a sample approximation; query-dependent filters may differ. No Google eligibility validation or unsaved post content/override preview.
+
+Verification: 182 metadata + 559 schema PHP checks (741 total), Node editor suites, syntax and package checks passed locally. Real WordPress HTTP tests added, including storage snapshots; Docker and live admin verification pending. User confirmed complete v1.2.1 automated tests pass on 2026-11-30.
+
+## 1.2.1 — schema mapping import/export
+
+- Add native admin transfer screen and versioned JSON download/upload for all central mappings, including disabled definitions. Require administrator capability, separate nonces and bounded JSON validation. No files are persisted or fetched remotely.
+- Preserve mapping IDs, references, nested fields, ACF selectors and scopes. Non-destructive merge: skip identical definitions (ignoring enabled status and key ordering), reject conflicting IDs and validate limits before writing. All new mappings are disabled.
+- Clear direct static attachment/post-ID values by default; retain explicit URLs in simple image lists. Optional same-database mode retains IDs. Local overrides, SEO metadata, media and content are not transferred.
+- Existing storage and rendering remain unchanged. Add regression and real HTTP integration tests.
+
+Verification: 161 SEO + 539 schema PHP checks (700 total), both Node editor suites, PHP/JS syntax and package checks passed locally. Docker/real admin transfer verification pending.
+
+## 1.2.0 — business, article, breadcrumb, service and review schemas
+
+- Introduce LocalBusiness, TravelAgency, Restaurant, LodgingBusiness, Hotel, Article, NewsArticle, BreadcrumbList, Service and Review. Reuse Organization and Article base classes. Expand Organization identity/contact fields, Person author identity, and Product nested reviews.
+- Add nested opening hours, contact points, employee counts, author/reviewed-item unions, breadcrumb items and individual ratings. Include direct required/recommended properties from Google LocalBusiness, Article, Breadcrumb and Review guides. Separate commerce policy, membership and shipping features are deferred.
+- Support multi-value weekday enumerations, scalar lists, date/time fields, single-object and list modes for selected properties, and subtype-aware references. Preserve existing BlogPosting single authors and references. Date-only values remain dates; full timestamps retain timezone.
+- Breadcrumb positions default to list order; require at least two valid items and URLs except on the last item. Explicitly configured trails only; no automatic breadcrumb construction.
+- FAQ markup remains supported, but its Google rich-result guidance is updated. No migration, new tables, jobs or external dependencies.
+
+Verification: 161 basic PHP + 490 schema PHP checks, both Node suites, syntax and package integrity/allowlist passed locally. User confirmed all v1.2.0 automated tests pass on 2026-11-30 and practical operation on Visit Meteora. Exhaustive live verification of every schema is not established; no publication confirmed.
+
+## 1.1.4 — Product aggregate rating
+
+- Add a reusable nested AggregateRating blueprint with numeric ratingValue, integer ratingCount and reviewCount, and optional bestRating/worstRating. Existing mapping UI and sources work unchanged.
+- Require a valid Offer or AggregateRating for Product snippets; omit invalid optional children. Existing offer-only mappings still render as before. No new storage or automatic ratings.
+- Reject fractional and overflowing integer mappings rather than truncating them; reject boolean numeric values.
+- Add regression checks for nested mapping, numeric validation, ACF fixtures, package contents and WordPress HTTP output.
+
+Verification: 161 existing PHP checks, 178 schema checks, both Node suites, syntax and packaging passed locally. Docker integration, actual editor and live ACF verification pending.
+
 ## 1.1.3 — full-width schema editor, static media and enum choices
 
 - Remove the schema editor width cap. Use the native WordPress Media Library for all static image and image-list fields, retaining manual URLs and attachment IDs. Single selection replaces the value; multiple selection appends distinct IDs. Media scripts are enqueued only on schema editor screens, never by the frontend or schema list.

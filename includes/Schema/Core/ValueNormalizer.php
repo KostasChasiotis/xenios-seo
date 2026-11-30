@@ -86,6 +86,7 @@ final class ValueNormalizer
 			return is_finite((float) $value) ? (float) $value : null;
 		}
 
+		if (! is_string($value)) { return null; }
 		$text = $this->cleanText($value);
 
 		if ($text === '') {
@@ -106,9 +107,20 @@ final class ValueNormalizer
 	 */
 	private function toInteger(mixed $value): ?int
 	{
+		if (is_int($value)) { return $value; }
+		// Preserve exact integer strings without a lossy float round trip.
+		if (is_string($value)) {
+			if (! preg_match('/^([+-]?)(\d+)(?:[.,]0+)?$/D', $this->cleanText($value), $parts)) { return null; }
+			$digits = ltrim($parts[2], '0');
+			$integer = ($parts[1] === '-' ? '-' : '') . ($digits === '' ? '0' : $digits);
+			$parsed = filter_var($integer, FILTER_VALIDATE_INT);
+			return $parsed === false ? null : $parsed;
+		}
 		$number = $this->toNumber($value);
-
-		return $number === null ? null : (int) $number;
+		if ($number === null || floor($number) !== $number || $number < (float) PHP_INT_MIN || $number >= -(float) PHP_INT_MIN) {
+			return null;
+		}
+		return (int) $number;
 	}
 
 	/**

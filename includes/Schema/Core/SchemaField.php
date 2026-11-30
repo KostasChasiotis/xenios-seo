@@ -37,6 +37,7 @@ final class SchemaField
         public readonly array $children = [],
         public readonly string $description = '',
         public readonly ?string $enumeration = null,
+        public readonly bool $allowSingle = false,
     ) {}
 
     /**
@@ -56,6 +57,8 @@ final class SchemaField
             'schema'      => $this->schema,
             'loopable'    => $this->loopable,
             'description' => $this->description,
+            'allowSingle' => $this->allowSingle,
+            'referenceSchemas' => $this->schema === null ? null : SchemaRegistry::referenceSlugs($this->schema),
             'choices'     => $this->enumeration === null ? [] : EnumValue::choices($this->enumeration),
             'children'    => array_map(
                 static fn(SchemaField $field): array => $field->toArray(),

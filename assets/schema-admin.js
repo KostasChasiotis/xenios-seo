@@ -101,7 +101,8 @@
     Object.values(mappings).forEach(mapping => { mapping.fields = normalizeFields(mapping.fields); });
     Object.values(overrides).forEach(entry => { if (entry.mapping) entry.mapping.fields = normalizeFields(entry.mapping.fields); });
     const schemas = state.schemas;
-    const save = () => { summaries.forEach(update => update()); hidden.value = JSON.stringify(local ? overrides : mappings); hidden.dispatchEvent(new Event('change', {bubbles:true})); };
+    let invalidatePreview = () => {};
+    const save = () => { summaries.forEach(update => update()); hidden.value = JSON.stringify(local ? overrides : mappings); hidden.dispatchEvent(new Event('change', {bubbles:true})); invalidatePreview(); };
     const refresh = () => {
       cards.forEach((card, key) => expanded.set(key, card.open));
       cards.clear();
@@ -117,7 +118,7 @@
     }
     function referenceChoices(field, current) {
       const all = local ? {...state.central, ...Object.fromEntries(Object.entries(overrides).filter(([,v]) => v.action==='add').map(([key,v]) => [key,v.mapping]))} : {...state.central, ...mappings};
-      return {'':'Choose a mapping', ...Object.fromEntries(Object.entries(all).filter(([key,v]) => key !== current && (!field.schema || v.schema===field.schema)).map(([key,v]) => [key, v.name + ' (' + (schemaOptions[v.schema] || v.schema) + ')']))};
+      return {'':'Choose a mapping', ...Object.fromEntries(Object.entries(all).filter(([key,v]) => key !== current && (!field.schema || (field.referenceSchemas ? field.referenceSchemas.includes(v.schema) : v.schema===field.schema))).map(([key,v]) => [key, v.name + ' (' + (schemaOptions[v.schema] || v.schema) + ')']))};
     }
     function sourceEditor(source, field, change, loopOnly = false) {
       const wrap = el('div', undefined, 'xseo-schema-sources');
@@ -125,13 +126,25 @@
       const type = source.type || available[0];
       wrap.append(labelled('Source', select(choices(available), type, next => change({type:next, ...(next==='static' ? {value:''} : {field:(state.sourceFields[next]||[])[0]||''})}, true))));
       if (type === 'static') {
-        if (Object.keys(field.choices || {}).length) {
+        if (Object.keys(field.choices || {}).length && field.type === 'text_list') {
+          const current = (Array.isArray(source.value) ? source.value : [source.value]).map(v => enumSelection(field, v));
+          const group = el('div', undefined, 'xseo-schema-enum-list');
+          Object.entries(field.choices).forEach(([key, name]) => {
+            const checkbox = el('input'); checkbox.type = 'checkbox'; checkbox.checked = current.includes(key);
+            checkbox.addEventListener('change', () => {
+              const values = (Array.isArray(source.value) ? source.value : [source.value]).filter(Boolean).map(v => enumSelection(field, v));
+              source.value = checkbox.checked ? [...new Set([...values, key])] : values.filter(v => v !== key); change(source);
+            });
+            const item = el('label'); item.append(checkbox, el('span',name)); group.append(item);
+          });
+          wrap.append(group);
+        } else if (Object.keys(field.choices || {}).length) {
           wrap.append(labelled('Value', select({'':'Choose a value', ...field.choices}, enumSelection(field, source.value), value => { source.value = value; change(source); })));
         } else {
-          const array = ['image_list','url_list'].includes(field.type);
+          const array = ['image_list','url_list','text_list'].includes(field.type);
           const image = ['image','image_list'].includes(field.type);
           const node = el('textarea'); node.rows = array ? 3 : 2;
-          node.placeholder = array ? (image ? 'One URL or attachment ID per line' : 'One URL per line') : 'Static value';
+          node.placeholder = array ? (image ? 'One URL or attachment ID per line' : field.type === 'text_list' ? 'One value per line' : 'One URL per line') : 'Static value';
           node.value = array ? (Array.isArray(source.value) ? source.value.join('\n') : (source.value || '')) : (source.value ?? '');
           node.addEventListener('input', () => { source.value = array ? node.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : node.value; change(source); });
           wrap.append(image ? staticImageEditor(node, source, array, change) : labelled(array ? 'Values' : 'Value', node));
@@ -147,8 +160,9 @@
     }
     function initial(field) {
       if (field.type==='object') return field.children.length ? {mode:'object',children:{}} : {mode:'object',schema:'tourist_attraction' in schemas ? 'tourist_attraction' : Object.keys(schemas)[0],children:{}};
+      if (field.type==='object_list' && field.allowSingle) return {mode:'object',children:{}};
       if (field.type==='object_list') return {mode:'foreach',source:{type:'acf_repeater',field:''},children:{}};
-      return {mode:'value',source:{type:'static',value:['image_list','url_list'].includes(field.type)?[]:''},transform:'none'};
+      return {mode:'value',source:{type:'static',value:['image_list','url_list','text_list'].includes(field.type)?[]:''},transform:'none'};
     }
     function sourceSummary(source = {}) {
       const type = source.type || '';
@@ -231,9 +245,9 @@
           if(field.description) info.append(el('p',field.description,'description'));
           panel.append(info);
           const change = (next, redraw=false) => {config[field.key].source=next; if(redraw) refresh(); else save();};
-          if (field.type === 'object') {
+          if (field.type === 'object' || (field.allowSingle && ['object','reference'].includes(existing.mode))) {
             const nestedType=schemaType(field.schema);
-            panel.append(labelled('Object', select({object:'Nested schema object'+(nestedType?' ('+nestedType+')':''),reference:'Reference another mapping'}, existing.mode, mode => {config[field.key]=mode==='object'?initial(field):{mode,reference:''};refresh();})));
+            panel.append(labelled('Object', select({object:'Nested schema object'+(nestedType?' ('+nestedType+')':''),reference:'Reference another mapping',...(field.allowSingle ? {foreach:'Generate from repeater / list',items:'Manual items'} : {})}, existing.mode, mode => {config[field.key]=mode==='object'?{mode,children:{},...(!field.children.length?{schema:'tourist_attraction' in schemas ? 'tourist_attraction' : Object.keys(schemaOptions)[0]}:{})}:mode==='foreach'?{mode,source:{type:'acf_repeater',field:''},children:{}}:mode==='items'?{mode,items:[]}:{mode,reference:''};refresh();})));
             if (existing.mode==='reference') panel.append(labelled('Mapping',select(referenceChoices(field,current),existing.reference||'',v=>{existing.reference=v;save();})));
             else {
               if (!field.children.length) panel.append(labelled('Nested schema',select(schemaOptions,existing.schema,v=>{existing.schema=v;existing.children={};refresh();})));
@@ -241,7 +255,7 @@
               panel.append(el('h4',(nestedType||schemaOptions[existing.schema]||'Nested object')+' properties','xseo-schema-subheading'),tree(children,existing.children,current,depth+1));
             }
           } else if (field.type === 'object_list') {
-            panel.append(labelled('List',select({foreach:'Generate from repeater / list',items:'Manual items'},existing.mode,mode=>{config[field.key]=mode==='foreach'?initial(field):{mode,items:[]};refresh();})));
+            panel.append(labelled('List',select({foreach:'Generate from repeater / list',items:'Manual items',...(field.allowSingle?{object:'Single nested object',reference:'Reference another mapping'}:{})},existing.mode,mode=>{config[field.key]=mode==='foreach'?{mode,source:{type:'acf_repeater',field:''},children:{}}:mode==='object'?{mode,children:{}}:mode==='reference'?{mode,reference:''}:{mode,items:[]};refresh();})));
             if(existing.mode==='foreach') {
               panel.append(sourceEditor(existing.source,field,change,true));
               const extra=advanced(existing.source,existing,change,view,false);if(extra)panel.append(extra);
@@ -282,6 +296,112 @@
       if(!single && !inherited) card.append(button('Remove schema',()=>{delete overrides[mapping.id];refresh();},'button xseo-schema-remove'));
       return card;
     }
+    // Separate panel: all controls are unnamed and all actions are type=button.
+    // The current mapping is sent from memory, never through the save form.
+    function previewPanel() {
+      const panel = el('section', undefined, 'xseo-schema-preview');
+      const mapping = Object.values(mappings)[0];
+      const initialKind = {taxonomy:'term',homepage:'homepage',posts_index:'index',post_type_archive:'archive'}[mapping.scope] || 'post';
+      const kind = select({post:'Post / page / custom post',term:'Taxonomy term',homepage:'Homepage',index:'Posts index',archive:'Post type archive'}, initialKind, resetSample);
+      const typeWrap = el('div');
+      const searchWrap = el('div', undefined, 'xseo-schema-preview-search');
+      const query = input('', () => resetResults(), 'Search by title, name or ID');
+      const samples = el('select');
+      const status = el('p', '', 'description'); status.setAttribute('role','status');
+      const diagnostics = el('div',undefined,'xseo-schema-preview-diagnostics');
+      const code = el('textarea',undefined,'xseo-schema-preview-code'); code.readOnly=true; code.rows=14; code.spellcheck=false; code.setAttribute('aria-label','JSON-LD preview');
+      const view = select({single:'Selected mapping',graph:'Complete graph'},'single', showResult);
+      let result=null, generation=0, searchGeneration=0, currentType='';
+      const copy = button('Copy JSON-LD', async () => {
+        if (!code.value) return;
+        try {
+          if (!window.navigator?.clipboard) throw new Error('Clipboard unavailable');
+          await window.navigator.clipboard.writeText(code.value);
+          status.textContent='JSON-LD copied.';
+        } catch (_) { code.focus(); code.select(); status.textContent='JSON-LD selected. Use your browser copy command.'; }
+      });
+      const generate = button('Generate Preview', generatePreview, 'button button-secondary');
+      const search = button('Find samples', findSamples);
+      const actions = el('div',undefined,'xseo-schema-row'); actions.append(generate,copy);
+      const options = el('div',undefined,'xseo-schema-preview-options');
+      options.append(labelled('Sample type',kind),typeWrap);
+      searchWrap.append(labelled('Search saved content',query),search,labelled('Sample content',samples));
+      panel.append(el('h2','JSON-LD preview'),el('p','Uses saved public content and the current unsaved mapping. Saved local overrides and other active mappings still apply. Nothing is saved. Preview is for the first page only. Use the complete graph to validate references.','description'),options,searchWrap,labelled('Output',view),actions,status,diagnostics,code);
+      query.addEventListener('keydown',event=>{ if(event.key==='Enter'){event.preventDefault();findSamples();} });
+      samples.addEventListener('change',()=>clearResult('Sample changed. Generate a new preview.'));
+      function clearResult(message='') {
+        generation++; result=null; code.value=''; copy.disabled=true; diagnostics.replaceChildren(); status.textContent=message;
+      }
+      function resetResults() {
+        searchGeneration++;
+        const opt=el('option','Find and select sample content');opt.value='';samples.replaceChildren(opt);samples.value='';
+        clearResult('');
+      }
+      function resetSample() {
+        const choicesForKind=kind.value==='term'?state.taxonomies:kind.value==='archive'?state.archiveTypes||{}:state.types;
+        const expected=kind.value==='term'&&mapping.scope==='taxonomy'||kind.value==='post'&&mapping.scope==='post_type'||kind.value==='archive'&&mapping.scope==='post_type_archive';
+        currentType=expected&&Object.hasOwn(choicesForKind,mapping.target)?mapping.target:kind.value==='archive'?Object.keys(choicesForKind)[0]||'':'';
+        typeWrap.replaceChildren();
+        if (['post','term','archive'].includes(kind.value)) {
+          const optionsForType=kind.value==='archive'?{'':'Choose an archive',...choicesForKind}:{'':'All types',...choicesForKind};
+          typeWrap.append(labelled('Content type',select(optionsForType,currentType,v=>{currentType=v;resetResults();})));
+        }
+        searchWrap.hidden=!['post','term'].includes(kind.value);
+        resetResults();
+      }
+      function parameters(task) {
+        return {action:'xseo_schema_preview',nonce:state.preview.nonce,task,kind:kind.value,type:currentType};
+      }
+      async function request(fields) {
+        const response=await window.fetch(state.preview.url,{method:'POST',credentials:'same-origin',cache:'no-store',body:new URLSearchParams(fields)});
+        const payload=await response.json();
+        if(!response.ok||!payload.success) throw new Error(payload.data?.message||'Preview request failed. Reload the editor and try again.');
+        return payload.data;
+      }
+      async function findSamples() {
+        if(!['post','term'].includes(kind.value)) return;
+        resetResults();const token=++searchGeneration;
+        status.textContent='Finding public content…';
+        try {
+          const data=await request({...parameters('search'),query:query.value});
+          if(token!==searchGeneration)return;
+          const first=el('option','Choose a sample');first.value='';samples.replaceChildren(first);
+          for(const sample of data.samples){const opt=el('option',sample.label);opt.value=String(sample.id);samples.append(opt);}
+          samples.value=data.samples.length===1?String(data.samples[0].id):'';
+          status.textContent=data.samples.length?`${data.samples.length} sample(s) found. Select one and generate the preview.`:'No public content found. Try a different search.';
+        } catch(error){if(token===searchGeneration)status.textContent=error.message||'Sample search failed.';}
+      }
+      function showResult() {
+        if(!result)return;
+        const node=result.graph['@graph'].find(item=>item['@id']===result.selected);
+        const output=view.value==='graph'?result.graph:node?{'@context':result.graph['@context'],...node}:null;
+        code.value=output?JSON.stringify(output,null,2):'';
+        copy.disabled=!code.value;
+      }
+      async function generatePreview() {
+        if(['post','term'].includes(kind.value)&&!samples.value){status.textContent='Select a sample first.';return;}
+        if(kind.value==='archive'&&!currentType){status.textContent='Select an archive first.';return;}
+        clearResult('Generating preview…');const token=++generation;
+        const payload=JSON.stringify(mappings);
+        try {
+          const data=await request({...parameters('generate'),sample:samples.value,revision:state.preview.revision,operation:state.preview.operation,mapping:state.preview.mapping,payload});
+          if(token!==generation)return;
+          result=data; showResult();
+          status.textContent=data.selected?'Selected mapping emitted.':'Selected mapping did not emit a node. See details below.';
+          if(data.notes?.length) for(const note of data.notes)diagnostics.append(el('p',note,'description'));
+          for(const entry of data.status){
+            const item=el('div',undefined,'xseo-schema-preview-result');
+            item.append(el('strong',entry.name+' — '+(entry.emitted?'Emitted':'Not emitted')));
+            if(entry.messages.length){const list=el('ul');for(const message of entry.messages)list.append(el('li',message));item.append(list);}
+            diagnostics.append(item);
+          }
+        } catch(error){if(token===generation)status.textContent=error.message||'Preview failed.';}
+      }
+      invalidatePreview=()=>clearResult('Mapping changed. Generate a new preview.');
+      resetSample();
+      return panel;
+    }
+    const preview = single && state.preview ? previewPanel() : null;
     function render() {
       summaries = [];
       ui.replaceChildren();
@@ -296,6 +416,7 @@
         Object.entries(overrides).forEach(([key,entry])=>{if(entry.action==='add')ui.append(mappingCard(entry.mapping));else if(!mappings[key]){const row=el('div',undefined,'xseo-schema-row');row.append(el('span','Inactive or removed inherited mapping: '+key),button('Remove override',()=>{delete overrides[key];refresh();}));ui.append(row);}});
       } else Object.values(mappings).forEach(mapping=>ui.append(mappingCard(mapping)));
       if (!single) ui.append(addControl());
+      if (preview) ui.append(preview);
     }
     render();
   }

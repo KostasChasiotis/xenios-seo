@@ -46,13 +46,13 @@ final class FAQPage extends Schema
                     key: 'mainEntity',
                     label: __('Questions', 'xenios-seo'),
                     type: FieldValueType::ObjectList,
-                    google: Importance::Required,
+                    google: Importance::Optional,
                     schemaorg: Importance::Recommended,
                     placement: FieldPlacement::Primary,
                     schema: Question::slug(),
                     loopable: true,
                     children: Question::blueprint()->fields,
-                    description: __('The list of questions and answers shown on the page.', 'xenios-seo')
+                    description: __('The list of questions and answers shown on the page. FAQ rich results are no longer offered by Google.', 'xenios-seo')
                 ),
             ]
         );

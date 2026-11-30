@@ -5,7 +5,7 @@ define('ABSPATH', __DIR__);
 require __DIR__ . '/assertions.php';
 require dirname(__DIR__) . '/includes/Schema/bootstrap.php';
 require dirname(__DIR__) . '/includes/Meta.php';
-use XeniosSEO\Schema\Core\{Config, SchemaRegistry, MappingRepository, SchemaManager, Renderer, SourceResolver, ValueNormalizer};
+use XeniosSEO\Schema\Core\{Config, SchemaRegistry, MappingRepository, MappingTransfer, SchemaManager, Renderer, SourceResolver, ValueNormalizer};
 use XeniosSEO\Schema\ValueObjects\{SchemaUrl, SchemaPrice, SchemaDate, SchemaDateTime, SchemaTime};
 class WP_Post { public function __construct(public int $ID = 1, public string $post_type = 'tour', public string $post_password = '', public int $post_author = 1) {} }
 class WP_Term { public int $term_id = 7; public string $taxonomy = 'destination'; public string $name = 'Meteora'; public string $description = 'Monasteries'; }
@@ -229,8 +229,69 @@ $mediaOrg['fields']['logo']=$static('99');
 $t->check(!isset(SchemaManager::graph(Config::mappings([$mediaOrg]),$context)[0]['logo']),'Deleted or missing static image omitted');
 $mediaOrg['fields']['logo']=$static('https://example.test/manual-logo.png');
 $t->same('https://example.test/manual-logo.png',SchemaManager::graph(Config::mappings([$mediaOrg]),$context)[0]['logo']??null,'Manual static image URL remains supported');
+// AggregateRating is a reusable nested module, not a new root mapping.
+$ratingSchema = new \XeniosSEO\Schema\Schemas\AggregateRating();
+$productFields = array_column(SchemaRegistry::get('product')::blueprint()->toArray()['fields'], null, 'key');
+$t->check(SchemaRegistry::get('aggregate_rating') instanceof \XeniosSEO\Schema\Schemas\AggregateRating && ! isset(SchemaRegistry::selectableLabels()['aggregate_rating']), 'AggregateRating registered as nested-only module');
+$t->same('aggregate_rating', $productFields['aggregateRating']['schema'], 'Product exposes typed AggregateRating object');
+$t->same(['ratingValue','ratingCount','reviewCount','bestRating','worstRating'], array_column($productFields['aggregateRating']['children'],'key'), 'Five rating fields exported to editor');
+$t->same(['number','integer','integer','number','number'],array_column($productFields['aggregateRating']['children'],'type'),'Rating fields export correct numeric types');
+$expectedRating = ['@type'=>'AggregateRating','ratingValue'=>4.8,'reviewCount'=>125];
+$ratingMapping = ['mode'=>'object','children'=>['ratingValue'=>$static('4.8'),'reviewCount'=>$static('125')]];
+$ratedProduct = $product;
+$ratedProduct['fields']['aggregateRating'] = $ratingMapping;
+$ratingGraph = fn(array $mapping) => SchemaManager::graph(Config::mappings([$mapping]),$context)[0] ?? [];
+$ratingNode = $ratingGraph($ratedProduct);
+$t->same($expectedRating,$ratingNode['aggregateRating']??null,'Mapped Product emits nested numeric rating and integer review count');
+$t->same('55.50',$ratingNode['offers']['price']??null,'Rating preserves existing Offer');
+$t->check(!isset($ratingNode['aggregateRating']['bestRating']) && !isset($ratingNode['aggregateRating']['worstRating']) && !isset($ratingNode['aggregateRating']['itemReviewed']),'No invented scale fields or redundant reviewed item');
+$t->check(!isset($ratingGraph($product)['aggregateRating']),'Existing Product mappings do not acquire ratings automatically');
+$ratingOnly = $ratedProduct; unset($ratingOnly['fields']['offers']);
+$t->same($expectedRating,$ratingGraph($ratingOnly)['aggregateRating']??null,'Valid rating permits a Product without offers');
+$t->check(!isset($ratingGraph($ratingOnly)['offers']),'Missing Offer not fabricated');
+$invalidOfferWithRating = $ratedProduct; $invalidOfferWithRating['fields']['offers']['children']['price']=$static('-10');
+$t->check(isset($ratingGraph($invalidOfferWithRating)['aggregateRating']) && !isset($ratingGraph($invalidOfferWithRating)['offers']),'Valid rating survives invalid Offer');
+foreach ([null,'',0,-1,'1.5','invalid',true, '999999999999999999999999999999'] as $badCount) {
+    $invalidRating = $ratedProduct;
+    $invalidRating['fields']['aggregateRating']['children']['reviewCount']=$static($badCount);
+    $node=$ratingGraph($invalidRating);
+    $t->check(isset($node['offers']) && !isset($node['aggregateRating']),'Invalid or empty count omits rating: '.json_encode($badCount));
+    unset($invalidRating['fields']['offers']);
+    $t->same([],$ratingGraph($invalidRating),'No valid Offer or rating suppresses Product: '.json_encode($badCount));
+}
+foreach ([null,'',0,5.1,-1,'bad',true] as $badRating) {
+    $invalidRating=$ratedProduct;
+    $invalidRating['fields']['aggregateRating']['children']['ratingValue']=$static($badRating);
+    $node=$ratingGraph($invalidRating);
+    $t->check(isset($node['offers']) && !isset($node['aggregateRating']),'Invalid or out-of-range rating omitted: '.json_encode($badRating));
+}
+$customScale = $ratingOnly;
+$customScale['fields']['aggregateRating']['children'] = ['ratingValue'=>$static('8,9'),'ratingCount'=>$static('62'),'bestRating'=>$static('10'),'worstRating'=>$static('0'),'reviewCount'=>$static('0')];
+$t->same(['@type'=>'AggregateRating','ratingValue'=>8.9,'ratingCount'=>62,'reviewCount'=>0,'bestRating'=>10.0,'worstRating'=>0.0],$ratingGraph($customScale)['aggregateRating']??null,'RatingCount and custom numeric scale supported, including zero reviews');
+$customScale['fields']['aggregateRating']['children']['bestRating']=$static('0');
+$t->same([],$ratingGraph($customScale),'Invalid equal scale bounds suppress rating-only Product');
+$t->same(null,$ratingSchema->assemble(['ratingValue'=>INF,'reviewCount'=>12]),'Nonfinite rating rejected');
+$t->same(null,$ratingSchema->assemble(['ratingValue'=>4.8,'ratingCount'=>1.2]),'Fractional direct count rejected');
+$t->same(null,$ratingSchema->assemble(['ratingValue'=>4.8,'reviewCount'=>0]),'Zero total ratings rejected');
+$GLOBALS['acf']['tour_rating']=['key'=>'field_tour_rating','type'=>'number'];
+$GLOBALS['acf']['tour_rating_count']=['key'=>'field_tour_rating_count','type'=>'number'];
+$GLOBALS['acf_values']['field_tour_rating']='4.7';
+$GLOBALS['acf_values']['field_tour_rating_count']='86';
+$dynamicRating=$ratedProduct;
+$dynamicRating['fields']['aggregateRating']['children']=['ratingValue'=>$source('acf_field','tour_rating'),'ratingCount'=>$source('acf_field','tour_rating_count')];
+$t->same(['@type'=>'AggregateRating','ratingValue'=>4.7,'ratingCount'=>86],$ratingGraph($dynamicRating)['aggregateRating']??null,'Raw ACF rating and count resolve dynamically');
+$GLOBALS['acf_values']['field_tour_rating_count']='';
+$t->check(isset($ratingGraph($dynamicRating)['offers']) && !isset($ratingGraph($dynamicRating)['aggregateRating']),'Empty ACF count omits only rating');
+$normalizer = new ValueNormalizer();
+$t->same(null,$normalizer->normalize('1.00000000000000000001','integer'),'Fractional decimal string cannot round into integer');
+$t->same(null,$normalizer->normalize('2.5','integer'),'Integer normalization never silently truncates fractional counts');
+$t->same(PHP_INT_MAX,$normalizer->normalize((string)PHP_INT_MAX,'integer'),'Exact maximum integer count preserved');
+$t->same(null,$normalizer->normalize((string)PHP_INT_MAX.'0','integer'),'Overflowing integer count rejected');
+$t->same(12,$normalizer->normalize('0012','integer'),'Leading zero integer string accepted');
+$t->same(12,$normalizer->normalize('12.0','integer'),'Integral decimal count accepted');
+$t->same(null,$normalizer->normalize(true,'number'),'Boolean not treated as numeric rating');
 // Load native media only where a schema editor is actually rendered.
-define('XSEO_URL','https://example.test/plugin/');define('XSEO_VERSION','1.1.3');
+define('XSEO_URL','https://example.test/plugin/');define('XSEO_VERSION','1.2.0');
 function current_user_can($cap) { return $GLOBALS['schema_can_manage']??true; }
 function get_current_screen() { return $GLOBALS['schema_screen']??null; }
 function get_post_type_object($type) { return (object)['public'=>$type==='tour']; }
@@ -252,4 +313,259 @@ $t->same($expectedAssets,$assetCheck('term.php',[],(object)['base'=>'term','taxo
 $t->same([],$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'private']),'Private post screens do not load schema media');
 $t->same([],$assetCheck('settings_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
 $_GET=[];
+// v1.2: exercise the actual registry, configuration, resolution and graph assembly.
+$object = fn($children) => ['mode'=>'object','children'=>$children];
+$items = fn($rows) => ['mode'=>'items','items'=>$rows];
+$reference = fn($id) => ['mode'=>'reference','reference'=>$id];
+$familyGraph = fn($records) => array_column(SchemaManager::graph(Config::mappings($records),$context), null, '@type');
+$requiredBusiness = ['name'=>$static('Business'), 'address'=>$object(['streetAddress'=>$static('10 Main Street'),'addressLocality'=>$static('Kalambaka'),'addressRegion'=>$static('Thessaly'),'postalCode'=>$static('42200'),'addressCountry'=>$static('GR')])];
+$hours = ['dayOfWeek'=>$static(['Monday','http://schema.org/Tuesday','https://schema.org/Sunday']), 'opens'=>$static('18:00'),'closes'=>$static('01:30')];
+$reviewFields = ['author'=>$object(['name'=>$static('Reviewer'),'@type'=>$static('Person'),'url'=>$static('https://example.test/reviewer')]), 'reviewRating'=>$object(['ratingValue'=>$static('4.5')]),'datePublished'=>$static('2026-11-01'),'reviewBody'=>$static('A real review.')];
+$businessFields = $requiredBusiness + [
+    'logo'=>$static('10'), 'image'=>$static(['10','https://example.test/restaurant.jpg']), 'telephone'=>$static('+30 24320 12345'),
+    'email'=>$static('hello@example.test'),'alternateName'=>$static('Other name'),'legalName'=>$static('Legal name'),'description'=>$static('Business description'),
+    'url'=>$static('https://example.test/restaurant'),'sameAs'=>$static(['https://example.test/social']),
+    'contactPoint'=>$items([['telephone'=>$static('+30 24320 12346'),'email'=>$static('contact@example.test'),'contactType'=>$static('reservations')]]),
+    'foundingDate'=>$static('2020-01-02'),'duns'=>$static('001234567'),'globalLocationNumber'=>$static('0123456789012'),'iso6523Code'=>$static('0060:001234567'),'leiCode'=>$static('TESTCODE'),'naics'=>$static('721110'),'taxID'=>$static('012345678'),'vatID'=>$static('EL012345678'),
+    'numberOfEmployees'=>$object(['minValue'=>$static('5'),'maxValue'=>$static('15')]),
+    'geo'=>$object(['latitude'=>$static('39.71234'),'longitude'=>$static('21.62345')]),
+    'openingHoursSpecification'=>$items([$hours,['validFrom'=>$static('2026-12-01'),'validThrough'=>$static('2026-12-31'),'opens'=>$static('00:00'),'closes'=>$static('00:00')]]),
+    'priceRange'=>$static('€€'), 'menu'=>$static('https://example.test/menu'),'servesCuisine'=>$static(['Greek','Mediterranean']),
+    'department'=>$items([['name'=>$static('Business cafe'),'address'=>$requiredBusiness['address'],'openingHoursSpecification'=>$object($hours)]]),
+    'aggregateRating'=>$object(['ratingValue'=>$static('4.8'),'reviewCount'=>$static('25')]),'review'=>$items([$reviewFields]),
+];
+$businessSlugs=['local_business'=>'LocalBusiness','travel_agency'=>'TravelAgency','restaurant'=>'Restaurant','lodging_business'=>'LodgingBusiness','hotel'=>'Hotel'];
+foreach ($businessSlugs as $slug=>$type) {
+    $node=$familyGraph([$mapping('business-001',$slug,$businessFields)])[$type]??[];
+    $t->same($type,$node['@type']??null,$type.' renders correct subtype');
+    foreach (array_keys($businessFields) as $key) { $t->check(isset($node[$key]),$type.' renders '.$key); }
+    $t->same('PostalAddress',$node['address']['@type']??null,$type.' typed address');
+    $t->same('OpeningHoursSpecification',$node['openingHoursSpecification'][0]['@type']??null,$type.' typed opening hours');
+    $t->same(['https://schema.org/Monday','https://schema.org/Tuesday','https://schema.org/Sunday'],$node['openingHoursSpecification'][0]['dayOfWeek']??null,$type.' normalizes multiple days');
+    $t->same('01:30:00',$node['openingHoursSpecification'][0]['closes']??null,$type.' overnight closing preserved');
+    $t->same('2026-12-31',$node['openingHoursSpecification'][1]['validThrough']??null,$type.' seasonal closure');
+    $t->same('LocalBusiness',$node['department'][0]['@type']??null,$type.' department uses local business');
+    $t->same(25,$node['aggregateRating']['reviewCount']??null,$type.' nested aggregate rating');
+    $t->same(4.5,$node['review'][0]['reviewRating']['ratingValue']??null,$type.' nested review rating');
+    $t->check(!isset($node['review'][0]['itemReviewed']),$type.' review inherits parent item');
+    $t->same([],$familyGraph([$mapping('business-001',$slug,['name'=>$static('No address')])]),$type.' missing address suppressed');
+    $t->same([],$familyGraph([$mapping('business-001',$slug,['name'=>$static('No address'),'address'=>$object([])])]),$type.' empty address suppressed');
+}
+$hotel=$familyGraph([$mapping('hotel-0001','hotel',$requiredBusiness+['checkinTime'=>$static('15:00'),'checkoutTime'=>$static('11:00'),'petsAllowed'=>$static(false),'starRating'=>$object(['ratingValue'=>$static('5')])])])['Hotel']??[];
+$t->same('15:00:00',$hotel['checkinTime']??null,'Hotel checkinTime');
+$t->same('11:00:00',$hotel['checkoutTime']??null,'Hotel checkoutTime');
+$t->same(false,$hotel['petsAllowed']??null,'Hotel false boolean retained');
+$t->same(5.0,$hotel['starRating']['ratingValue']??null,'Hotel official star rating');
+$invalidBusiness=$requiredBusiness+['openingHoursSpecification'=>$items([['dayOfWeek'=>$static(['Bogus']),'opens'=>$static('09:00'),'closes'=>$static('18:00')]]),'geo'=>$object(['latitude'=>$static('100'),'longitude'=>$static('21')]),'priceRange'=>$static(str_repeat('X',100)),'review'=>$object(['author'=>$object(['name'=>$static('Missing rating')])])];
+$node=$familyGraph([$mapping('business-001','local_business',$invalidBusiness)])['LocalBusiness']??[];
+$t->check(isset($node['name'])&&!isset($node['openingHoursSpecification'])&&!isset($node['geo'])&&!isset($node['priceRange'])&&!isset($node['review']),'Invalid optional business fields omitted without suppressing business');
+$dayFields=array_column(\XeniosSEO\Schema\Schemas\OpeningHoursSpecification::blueprint()->toArray()['fields'],null,'key');
+$t->same(7,count($dayFields['dayOfWeek']['choices']),'All seven day choices exposed');
+$t->same('text_list',$dayFields['dayOfWeek']['type'],'DayOfWeek is multi-value field');
+$GLOBALS['acf']['business_days']=['key'=>'field_business_days','type'=>'checkbox'];
+$GLOBALS['acf_values']['field_business_days']=['Wednesday','Friday'];
+$dynamicHours=$hours;$dynamicHours['dayOfWeek']=$source('acf_field','business_days');
+$dynamicBusiness=$familyGraph([$mapping('business-001','local_business',$requiredBusiness+['openingHoursSpecification'=>$object($dynamicHours)])])['LocalBusiness']??[];
+$t->same(['https://schema.org/Wednesday','https://schema.org/Friday'],$dynamicBusiness['openingHoursSpecification']['dayOfWeek']??null,'ACF checkbox array resolves days');
+$node=$familyGraph([$mapping('org-extra1','organization',['name'=>$static('Organization'),'address'=>$items([['addressLocality'=>$static('Athens')],['addressLocality'=>$static('Trikala')]]),'numberOfEmployees'=>$object(['value'=>$static('25')])])])['Organization']??[];
+$t->same(2,count($node['address']??[]),'Organization supports multiple addresses');
+$t->same(25,$node['numberOfEmployees']['value']??null,'Organization exact employee count');
+$t->same(null,(new \XeniosSEO\Schema\Schemas\QuantitativeValue())->assemble(['minValue'=>10,'maxValue'=>5]),'Inverted employee range rejected');
+$t->same(null,(new \XeniosSEO\Schema\Schemas\QuantitativeValue())->assemble(['value'=>4,'minValue'=>5]),'Conflicting employee count rejected');
+$authorFields=['name'=>$static('Writer'),'@type'=>$static('Person'),'url'=>$static('https://example.test/writer'),'sameAs'=>$static(['https://example.test/profile']),'jobTitle'=>$static('Editor')];
+$articleFields=['headline'=>$static('An article'),'image'=>$static(['10']),'datePublished'=>$static('2026-11-10T08:30:00+02:00'),'dateModified'=>$static('2026-11-11T10:15:00+02:00'),'author'=>$items([$authorFields,['name'=>$static('News agency'),'@type'=>$static('Organization'),'url'=>$static('https://example.test/agency')]]),'publisher'=>$reference('business-001'),'mainEntityOfPage'=>$object(['name'=>$static('The page'),'url'=>$static('https://example.test/article')]),'description'=>$static('Description'),'url'=>$static('https://example.test/article'),'articleBody'=>$static('Body'),'articleSection'=>$static(['Travel']),'inLanguage'=>$static('en'),'keywords'=>$static(['Greece','Meteora'])];
+foreach (['article'=>'Article','blog_posting'=>'BlogPosting','news_article'=>'NewsArticle'] as $slug=>$type) {
+    $node=$familyGraph([$mapping('article-001',$slug,$articleFields),$mapping('business-001','travel_agency',$requiredBusiness)])[$type]??[];
+    $t->same($type,$node['@type']??null,$type.' correct type');
+    foreach (array_keys($articleFields) as $key) { $t->check(isset($node[$key]),$type.' renders '.$key); }
+    $t->same('2026-11-10T08:30:00+02:00',$node['datePublished']??null,$type.' publication timezone preserved');
+    $t->same(['Person','Organization'],array_column($node['author']??[],'@type'),$type.' mixed authors');
+    $t->same('https://example.test/profile',$node['author'][0]['sameAs'][0]??null,$type.' author sameAs');
+    $t->same(['@id'=>'https://example.test/#xseo-business-001'],$node['publisher']??null,$type.' publisher can reference Organization subtype');
+}
+$legacy=$mapping('legacy-blog','blog_posting',['headline'=>$static('Old blog'),'author'=>$object(['name'=>$static('Old author'),'url'=>$static('https://example.test/old')]),'datePublished'=>$static('2026-11-01')]);
+$t->same($legacy,Config::mappings([$legacy])['legacy-blog'],'Existing BlogPosting mapping round-trips without migration');
+$node=$familyGraph([$legacy])['BlogPosting']??[];
+$t->same(['@type'=>'Person','name'=>'Old author','url'=>'https://example.test/old'],$node['author']??null,'Legacy single author object retained');
+$t->same('2026-11-01',$node['datePublished']??null,'Legacy date-only value retained');
+$legacy['fields']['author']=$reference('author-001');
+$node=$familyGraph([$legacy,$mapping('author-001','person',['name'=>$static('Existing author')])])['BlogPosting']??[];
+$t->same(['@id'=>'https://example.test/#xseo-author-001'],$node['author']??null,'Legacy author reference retained');
+$t->same([], $familyGraph([$mapping('article-001','article',[])]),'Empty Article suppressed');
+$t->check(isset($familyGraph([$mapping('article-001','article',['headline'=>$static('Headline only')])])['Article']),'Article does not require author when unavailable');
+$breadcrumbs=['itemListElement'=>$items([['name'=>$static('Home'),'item'=>$static('https://example.test/')],['name'=>$static('Tours'),'item'=>$static('https://example.test/tours/')],['name'=>$static('Tour')]])];
+$node=$familyGraph([$mapping('breadcrumb1','breadcrumb_list',$breadcrumbs)])['BreadcrumbList']??[];
+$t->same([1,2,3],array_column($node['itemListElement']??[],'position'),'Breadcrumb positions generated from order');
+$t->same('https://example.test/tours/',$node['itemListElement'][1]['item']??null,'Breadcrumb item is URL not url key');
+$t->check(isset($node['itemListElement'][2])&&!isset($node['itemListElement'][2]['item']),'Last breadcrumb URL may be omitted');
+$badCrumbs=$breadcrumbs;unset($badCrumbs['itemListElement']['items'][0]['item']);
+$t->same([],$familyGraph([$mapping('breadcrumb1','breadcrumb_list',$badCrumbs)]),'Non-final breadcrumb requires URL');
+$badCrumbs=$breadcrumbs;$badCrumbs['itemListElement']['items'][1]['position']=$static(3);
+$t->same([],$familyGraph([$mapping('breadcrumb1','breadcrumb_list',$badCrumbs)]),'Nonsequential position rejected');
+$badCrumbs=$breadcrumbs;$badCrumbs['itemListElement']['items']=array_slice($badCrumbs['itemListElement']['items'],0,1);
+$t->same([],$familyGraph([$mapping('breadcrumb1','breadcrumb_list',$badCrumbs)]),'Single breadcrumb rejected');
+$reviewRoot=$mapping('review-0001','review',$reviewFields+['itemReviewed'=>$object(['@type'=>$static('Book'),'name'=>$static('Book name')])]);
+$node=$familyGraph([$reviewRoot])['Review']??[];
+$t->same(['@type'=>'Book','name'=>'Book name'],$node['itemReviewed']??null,'Standalone review uses typed named item');
+$t->same('2026-11-01',$node['datePublished']??null,'Review date');
+$t->same('A real review.',$node['reviewBody']??null,'Review body');
+$reviewRoot['fields']['itemReviewed']=$reference('business-001');
+$node=$familyGraph([$reviewRoot,$mapping('business-001','restaurant',$requiredBusiness)])['Review']??[];
+$t->same(['@id'=>'https://example.test/#xseo-business-001'],$node['itemReviewed']??null,'Standalone Review may reference business subtype');
+$reviewRoot['fields']['itemReviewed']=$reference('article-001');
+$t->check(!isset($familyGraph([$reviewRoot,$mapping('article-001','article',['headline'=>$static('Article')])])['Review']),'Review rejects incompatible reference');
+$reviewRoot['fields']['itemReviewed']=$object(['@type'=>$static('Unsupported'),'name'=>$static('Name')]);
+$t->same([],$familyGraph([$reviewRoot]),'Unsupported reviewed item type rejected');
+$ratingClass=new \XeniosSEO\Schema\Schemas\Rating();
+$t->same('6 / 10',$ratingClass->assemble(['ratingValue'=>'6/10'])['ratingValue']??null,'Fraction review rating supported');
+$t->same('60%',$ratingClass->assemble(['ratingValue'=>'60%'])['ratingValue']??null,'Percentage review rating supported');
+$t->same(null,$ratingClass->assemble(['ratingValue'=>'101%']),'Out of range percent rejected');
+$t->same(null,$ratingClass->assemble(['ratingValue'=>'1/0']),'Zero denominator rejected');
+$t->same(8.0,$ratingClass->assemble(['ratingValue'=>8,'bestRating'=>10,'worstRating'=>0])['ratingValue']??null,'Custom review rating scale');
+$t->same(null,(new \XeniosSEO\Schema\Schemas\NestedReview())->assemble(['author'=>['name'=>str_repeat('x',100)],'reviewRating'=>['ratingValue'=>4]]),'Overlong reviewer rejected');
+$productReview=$mapping('product-rev','product',['name'=>$static('Reviewed product'),'review'=>$items([$reviewFields])]);
+$node=$familyGraph([$productReview])['Product']??[];
+$t->same(4.5,$node['review'][0]['reviewRating']['ratingValue']??null,'Product renders with Review alone');
+$t->check(!isset($node['offers'])&&!isset($node['aggregateRating']),'No fabricated product offer/rating count');
+$service=$familyGraph([$mapping('service-001','service',['name'=>$static('Guided tour'),'serviceType'=>$static('Guided tours'),'areaServed'=>$static(['Meteora','Greece']),'provider'=>$reference('business-001'),'offers'=>$object(['price'=>$static('59'),'priceCurrency'=>$static('EUR')])]),$mapping('business-001','travel_agency',$requiredBusiness)])['Service']??[];
+$t->same(['Meteora','Greece'],$service['areaServed']??null,'Service areas supported');
+$t->same(['@id'=>'https://example.test/#xseo-business-001'],$service['provider']??null,'Service provider accepts TravelAgency reference');
+$t->same('59.00',$service['offers']['price']??null,'Service nested Offer');
+// Real exported blueprints include all new root choices and serialize without cycles.
+$blueprints=[];
+foreach (SchemaRegistry::adminSelectable() as $class) { $blueprints[$class::slug()]=$class::blueprint()->toArray(); }
+foreach (array_merge(array_keys($businessSlugs),['article','blog_posting','news_article','breadcrumb_list','service','review']) as $slug) { $t->check(isset($blueprints[$slug]),'Editor exposes '.$slug); }
+$t->check(strlen(json_encode($blueprints,JSON_THROW_ON_ERROR))<1500000,'All editor blueprints serialize with bounded department depth');
+
+
+// Versioned central mapping transfer: round-trip, safe defaults and atomic validation.
+$transferBefore = MappingRepository::all();
+$transferInput = $all;
+$transferInput['org-00001']['fields']['logo'] = $static('10');
+$transferInput['prod-0001']['fields']['image'] = $static(['10','https://example.test/manual.jpg']);
+$transferInput['trip-0002']['fields']['name'] = $static('10','post_title');
+$transferInput['prod-0001']['fields']['offers']['children']['price'] = $static(75.0);
+$transferInput = Config::mappings($transferInput);
+$transferJson = MappingTransfer::export($transferInput);
+$transferDoc = json_decode($transferJson,true,48,JSON_THROW_ON_ERROR);
+$t->same(MappingTransfer::FORMAT,$transferDoc['format'],'Transfer has named JSON format');
+$t->same(1,$transferDoc['version'],'Transfer has explicit version');
+$t->same(array_values($transferInput),$transferDoc['mappings'],'Export retains exact definitions, disabled records, numeric types and IDs');
+$t->same(['format','version','mappings'],array_keys($transferDoc),'Export contains only central definitions');
+$t->same($transferBefore,MappingRepository::all(),'Export does not write configuration');
+$planTransfer = fn($current,$json,$retain=false) => MappingTransfer::plan($current,MappingRepository::revision($current),$json,$retain);
+$transferPlan = $planTransfer([], $transferJson);
+$t->same(9,$transferPlan['added'],'All mappings imported to empty configuration');
+$t->same(0,$transferPlan['skipped'],'Fresh import has no skipped mappings');
+$t->same(3,$transferPlan['reset'],'Site-specific static values counted');
+$t->same(array_keys($transferInput),array_keys($transferPlan['mappings']),'Stable mapping identifiers and ordering retained');
+$t->same([],array_filter($transferPlan['mappings'],fn($m)=>$m['enabled']),'New mappings disabled by default');
+$t->same('', $transferPlan['mappings']['org-00001']['fields']['logo']['source']['value'],'Single image ID cleared by default');
+$t->same(['https://example.test/manual.jpg'], $transferPlan['mappings']['prod-0001']['fields']['image']['source']['value'],'Mixed static image list retains manual URL and removes ID');
+$t->same('', $transferPlan['mappings']['trip-0002']['fields']['name']['source']['value'],'Static post-ID transformer cleared');
+$t->same(75.0,$transferPlan['mappings']['prod-0001']['fields']['offers']['children']['price']['source']['value'],'Ordinary numeric price preserved');
+$t->same($transferInput['prod-0001']['fields']['offers']['children']['seller'],$transferPlan['mappings']['prod-0001']['fields']['offers']['children']['seller'],'Nested reference preserved');
+$t->same($transferInput['faq-00001']['fields'],$transferPlan['mappings']['faq-00001']['fields'],'ACF repeater and nested mappings preserved');
+$t->same($transferInput['trip-0001']['fields'],$transferPlan['mappings']['trip-0001']['fields'],'Nested dynamic relationship transform preserved');
+$t->same('tour',$transferPlan['mappings']['prod-0001']['target'],'Scope target retained');
+$t->same($transferBefore,MappingRepository::all(),'Import planning is read-only');
+$portableEnabled=$transferPlan['mappings']; foreach($portableEnabled as &$m){if($m['id']!=='disabled1'){$m['enabled']=true;}} unset($m);
+$transferNodes=array_column(SchemaManager::graph(MappingRepository::effective($portableEnabled,[],$context),$context),null,'@id');
+$t->same(['@id'=>$orgId],$transferNodes[$prodId]['offers']['seller']??null,'Imported Product reference resolves after review and enable');
+$t->same('75.00',$transferNodes[$prodId]['offers']['price']??null,'Imported Product price resolves');
+$t->same([],MappingRepository::effective($transferPlan['mappings'],[],$context),'Disabled imports cannot emit schemas');
+$repeat=$planTransfer($transferPlan['mappings'],$transferJson);
+$t->same(0,$repeat['added'],'Repeating transfer does not create duplicate mappings');
+$t->same(9,$repeat['skipped'],'Repeat recognizes portable definitions');
+$t->same($transferPlan['mappings'],$repeat['mappings'],'Repeat leaves configuration unchanged');
+$keepPlan=$planTransfer([],$transferJson,true);
+$t->same(0,$keepPlan['reset'],'Explicit same-database mode retains IDs');
+$expected=$transferInput;foreach($expected as &$m){$m['enabled']=false;}unset($m);
+$t->same($expected,$keepPlan['mappings'],'Same-database import preserves all field values');
+$existing=Config::mappings([$mapping('other-0001','person',['name'=>$static('Existing')]),$transferInput['org-00001']]);
+$merge=$planTransfer($existing,$transferJson);
+$t->same(8,$merge['added'],'Import merges missing IDs only');
+$t->same(1,$merge['skipped'],'Identical existing mapping skipped before portable resets');
+$t->same($existing['org-00001'],$merge['mappings']['org-00001'],'Existing enabled mapping and static media unchanged');
+$t->same($existing['other-0001'],$merge['mappings']['other-0001'],'Unrelated mapping preserved');
+$reordered=$existing; $reordered['org-00001']['fields']=array_reverse($reordered['org-00001']['fields'],true);$reordered['org-00001']['enabled']=false;
+$t->same(1,$planTransfer($reordered,$transferJson)['skipped'],'Field key order and enabled state do not cause conflict');
+$portableUrl=$mapping('url-00001','organization',['name'=>$static('URL test'),'logo'=>$static('https://example.test/logo.png')]);
+$urlPlan=$planTransfer([],MappingTransfer::export(Config::mappings([$portableUrl])));
+$t->same('https://example.test/logo.png',$urlPlan['mappings']['url-00001']['fields']['logo']['source']['value'],'Explicit static image URL preserved');
+$nestedImage=$mapping('nested-img','local_business',['name'=>$static('Business'),'department'=>$items([['name'=>$static('Department'),'image'=>$static(['10'])]])]);
+$nestedPlan=$planTransfer([],MappingTransfer::export(Config::mappings([$nestedImage])));
+$t->same([], $nestedPlan['mappings']['nested-img']['fields']['department']['items'][0]['image']['source']['value'],'Static media reset within manual object list');
+$transferEmpty=$planTransfer($existing,MappingTransfer::export([]));
+$t->same($existing,$transferEmpty['mappings'],'Empty export is a non-destructive no-op');
+$rejectTransfer=function($fn,$label)use($t){try{$fn();$t->check(false,$label);}catch(InvalidArgumentException|RuntimeException|JsonException $e){$t->check(true,$label);}};
+$conflict=$existing;$conflict['org-00001']['name']='Different business';
+$rejectTransfer(fn()=>$planTransfer($conflict,$transferJson),'Different definition with same ID rejects complete import');
+$rejectTransfer(fn()=>MappingTransfer::plan($existing,MappingRepository::revision([]),$transferJson),'Stale import revision rejected');
+$rejectTransfer(fn()=>$planTransfer([],'not json'),'Malformed JSON rejected');
+$rejectTransfer(fn()=>$planTransfer([],'[]'),'Unversioned JSON rejected');
+$badDoc=$transferDoc;$badDoc['version']=2;
+$rejectTransfer(fn()=>$planTransfer([],json_encode($badDoc)),'Unknown transfer version rejected');
+$badDoc=$transferDoc;$badDoc['mappings'][]=$badDoc['mappings'][0];
+$rejectTransfer(fn()=>$planTransfer([],json_encode($badDoc)),'Duplicate mapping IDs rejected');
+$badDoc=$transferDoc;$badDoc['mappings'][0]['schema']='unknown_schema';
+$rejectTransfer(fn()=>$planTransfer([],json_encode($badDoc)),'Unknown schema module rejected');
+$badDoc=$transferDoc;$badDoc['mappings'][0]['fields']['name']=$source('site_option','secret');
+$rejectTransfer(fn()=>$planTransfer([],json_encode($badDoc)),'Import reuses restricted-source validation');
+$badDoc=$transferDoc;$badDoc['mappings'][0]['fields']['unknown']=$static('bad');
+$rejectTransfer(fn()=>$planTransfer([],json_encode($badDoc)),'Unknown properties rejected before write');
+$rejectTransfer(fn()=>$planTransfer([],str_repeat(' ',MappingTransfer::MAX_BYTES+1)),'Oversized file rejected before decoding');
+$hundred=[];for($i=0;$i<100;$i++){$record=$mapping(sprintf('mapping-%03d',$i),'person',['name'=>$static('Example')]);$hundred[$record['id']]=$record;}
+$rejectTransfer(fn()=>$planTransfer($hundred,$transferJson),'Merged mapping count limit enforced');
+$big=$mapping('large-0001','person',['name'=>$static(str_repeat('x',300000))]);
+$big2=$big;$big2['id']='large-0002';
+$rejectTransfer(fn()=>$planTransfer(Config::mappings([$big]),MappingTransfer::export(Config::mappings([$big2]))),'Merged byte limit enforced');
+$rejectTransfer(fn()=>MappingTransfer::export([$big,$big2]),'Oversized export rejected');
+$t->same($transferBefore,MappingRepository::all(),'Rejected transfers leave stored configuration unchanged');
+
+
+// Preview uses the existing revision, validation, effective mapping and graph pipeline.
+$preview = \XeniosSEO\Schema\Core\Preview::class;
+$previewRevision = MappingRepository::revision($all);
+$previewBefore = $GLOBALS['options'];
+$previewLocalBefore = $GLOBALS['local'] ?? [];
+$previewGraph = fn($record,$ctx=null,$overrides=[]) => $preview::generate($all,$previewRevision,'edit',$record['id'],[$record],$ctx??$context,$overrides);
+$samplePreview=$previewGraph($all['prod-0001']);
+$t->same(SchemaManager::graph(MappingRepository::effective($all,[],$context),$context),$samplePreview['graph']['@graph'],'Preview graph equals actual schema engine output');
+$t->same($prodId,$samplePreview['selected'],'Preview identifies selected mapping by stable graph ID');
+$unsaved=$product;$unsaved['fields']['name']=$static('Unsaved tour name');
+$unsaved['fields']['offers']['children']['availability']=$static('invalid-availability');
+$unsavedResult=$previewGraph($unsaved);
+$previewNodes=array_column($unsavedResult['graph']['@graph'],null,'@id');
+$t->same('Unsaved tour name',$previewNodes[$prodId]['name'],'Unsaved mapping value appears in preview');
+$t->same(['@id'=>$orgId],$previewNodes[$prodId]['offers']['seller'],'Preview keeps effective graph references');
+$previewStatus=array_column($unsavedResult['status'],null,'name');
+$t->check(str_contains(implode(' ',$previewStatus['prod-0001']['messages']),'offers.availability'),'Nested invalid value reported as omitted');
+$invalid=$product;unset($invalid['fields']['name']);
+$invalidResult=$previewGraph($invalid);$invalidStatus=array_column($invalidResult['status'],null,'name');
+$t->same(null,$invalidResult['selected'],'Invalid required field omits selected node');
+$t->check(in_array('Product requires a name.',$invalidStatus['prod-0001']['messages'],true),'Preview returns actual schema validation errors');
+$off=$product;$off['enabled']=false;
+$disabledResult=$previewGraph($off);$disabledStatus=array_column($disabledResult['status'],null,'name');
+$t->same(null,$disabledResult['selected'],'Disabled unsaved mapping omitted');
+$t->check(str_contains($disabledStatus['prod-0001']['messages'][0],'disabled'),'Disabled mapping reason reported');
+$scopeResult=$previewGraph($product,$context3);$scopeStatus=array_column($scopeResult['status'],null,'name');
+$t->check(str_contains($scopeStatus['prod-0001']['messages'][0],'scope'),'Inapplicable sample scope reported');
+$localResult=$previewGraph($unsaved,$context,['prod-0001'=>['action'=>'disable']]);
+$t->same(null,$localResult['selected'],'Saved local disable respected');
+$replacement=$product;$replacement['fields']['name']=$static('Local override');
+$localResult=$previewGraph($unsaved,$context,Config::overrides(['prod-0001'=>['action'=>'replace','mapping'=>$replacement]],$all));
+$t->same('Local override',array_column($localResult['graph']['@graph'],null,'@id')[$prodId]['name'],'Saved local replacement respected');
+$t->check(str_contains(implode(' ',array_column($localResult['status'],null,'name')['prod-0001']['messages']),'local replacement'),'Local replacement notice explains ignored central edit');
+$newPreview=$mapping('preview-new1','person',['name'=>$static('New unsaved schema')]);
+$newResult=$preview::generate($all,$previewRevision,'add','preview-new1',[$newPreview],$context,[]);
+$t->check(isset(array_column($newResult['graph']['@graph'],null,'@id')[$newResult['selected']]),'Unsaved new mapping can preview before first save');
+$rejectTransfer(fn()=>$preview::generate($all,'stale','edit',$product['id'],[$product],$context,[]),'Stale central revision rejected by preview');
+$rejectTransfer(fn()=>$preview::generate($all,$previewRevision,'delete',$product['id'],[],$context,[]),'Preview rejects delete operations');
+$rejectTransfer(fn()=>$preview::generate($all,$previewRevision,'edit',$product['id'],[$product,$org],$context,[]),'Preview rejects modifying unrelated mappings');
+$restricted=$product;$restricted['fields']['name']=$source('site_option','secret');
+$rejectTransfer(fn()=>$previewGraph($restricted),'Preview uses restricted-source validation');
+$t->same($previewBefore,$GLOBALS['options'],'Preview attempts do not alter options');
+$t->same($previewLocalBefore,$GLOBALS['local']??[],'Preview attempts do not alter local override metadata');
+
 $t->finish();

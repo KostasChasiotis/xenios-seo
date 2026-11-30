@@ -24,11 +24,11 @@ const schemas={
 };
 const org={id:'org-00001',name:'Organization',schema:'organization',enabled:true,scope:'global',target:'',fields:[]};
 const common={schemas,types:{tour:'Tours'},taxonomies:{destination:'Destinations'},sources:['static','post_field','acf_field','acf_repeater','acf_sub_field','loop_index','site_option','seo'],sourceFields:{post_field:['post_title'],site_option:['blogname'],seo:['title']},transforms:['none','text','url']};
-function mount(state, media){
+function mount(state, media, browser={}){
     const root=new Element('div'), hidden=new Element('input'), config=new Element('script'), ui=new Element('div');
     config.className='xseo-schema-state';config.textContent=JSON.stringify({...common,...state});ui.className='xseo-schema-ui';root.append(hidden,config,ui);hidden.value=JSON.stringify(state.mode==='local'?state.local:state.mappings);
     const document={createElement:tag=>new Element(tag),querySelectorAll:()=>[root],readyState:'complete',documentElement:new Element('html')};
-    vm.runInNewContext(script,{document,window:{crypto:webcrypto,wp:media?{media}:undefined},MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type;}}});
+    vm.runInNewContext(script,{document,window:{crypto:webcrypto,wp:media?{media}:undefined,...browser},URLSearchParams,MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type;}}});
     const flat=node=>[node,...node.children.flatMap(flat)];
     return {ui,hidden,all:()=>flat(ui),json:()=>JSON.parse(hidden.value)};
 }
@@ -173,3 +173,84 @@ const mediaLocal=mount({...mediaState,mode:'local',mappings:{[org.id]:pickOrg},c
 control(mediaLocal,'For this content').fire('change','replace');click(mediaLocal,'Select image');frames.at(-1).choose([{id:55,type:'image'}]);
 assert.equal(mediaLocal.json()[org.id].mapping.fields.logo.source.value,'55','Local override shares image editor');
 console.log('PASS: Static image Media Library single/multiple selection, manual URLs, enum dropdowns, legacy values, dynamic sources and local overrides.');
+
+// Product uses the shared nested editor for AggregateRating (blueprint-shaped fixture).
+const ratingChildren=['ratingValue','ratingCount','reviewCount','bestRating','worstRating'].map(key=>field(key,key.endsWith('Count')?'integer':'number'));
+const ratingProduct={...org,id:'rated-product',schema:'product',name:'Rated product',fields:{}};
+const ratingApp=mount({mode:'single',schemas:{product:{label:'Product',fields:[field('name'),{...field('aggregateRating','object',ratingChildren),schema:'aggregate_rating'}]}},mappings:{[ratingProduct.id]:ratingProduct},central:{},local:{}});
+const mapRatingField=key=>{const node=ratingApp.all().find(n=>n.tag==='button'&&n.attributes['aria-label']==='Map '+key);assert(node,key);node.fire('click');};
+mapRatingField('aggregateRating');
+assert.equal(control(ratingApp,'Object').value,'object');
+mapRatingField('ratingValue');control(ratingApp,'Value').fire('input','4.8');
+mapRatingField('reviewCount');control(ratingApp,'Source',1).fire('change','acf_field');control(ratingApp,'Field').fire('input','tour_review_count');
+assert.deepEqual(ratingApp.json()[ratingProduct.id].fields.aggregateRating,{mode:'object',children:{ratingValue:staticField('4.8'),reviewCount:{mode:'value',source:{type:'acf_field',field:'tour_review_count'},transform:'none'}}});
+console.log('PASS: Product AggregateRating nested mapping supports static rating and dynamic ACF review count.');
+// v1.2 enum-list selections, mixed authors, legacy object and reference modes.
+const days = {...field('dayOfWeek','text_list'), choices:{'https://schema.org/Monday':'Monday','https://schema.org/Tuesday':'Tuesday','https://schema.org/Sunday':'Sunday'}};
+const dayBlueprint={...field('openingHoursSpecification','object_list',[days,field('opens','time'),field('closes','time')]),allowSingle:true,loopable:true,schema:'opening_hours_specification',referenceSchemas:[]};
+const authors={...field('author','object_list',[field('name'),{...field('@type'),choices:{Person:'Person',Organization:'Organization'}},field('url','url')]),allowSingle:true,loopable:true,schema:'author',referenceSchemas:['person','organization','travel_agency']};
+const newSchemas={...schemas,local_business:{label:'LocalBusiness',fields:[dayBlueprint]},article:{label:'Article',fields:[authors]},blog_posting:{label:'BlogPosting',fields:[authors]},person:{label:'Person',fields:[field('name')]},travel_agency:{label:'TravelAgency',fields:[field('name')]}};
+const b={id:'business-001',name:'Business',schema:'local_business',scope:'global',target:'',enabled:true,fields:{}};
+const bus=mount({schemas:newSchemas,mode:'single',mappings:{[b.id]:b},central:{},local:{}});
+click(bus,'Map field');assert.equal(bus.json()[b.id].fields.openingHoursSpecification.mode,'object');
+click(bus,'Map field');
+const dayChoice=(app,label)=>app.all().find(n=>n.tag==='label'&&n.children[1]?.textContent===label)?.children[0];
+for(const label of ['Monday','Sunday']) {const cb=dayChoice(bus,label);assert(cb);cb.checked=true;cb.fire('change');}
+assert.deepEqual(bus.json()[b.id].fields.openingHoursSpecification.children.dayOfWeek.source.value,['https://schema.org/Monday','https://schema.org/Sunday']);
+let cb=dayChoice(bus,'Monday');cb.checked=false;cb.fire('change');assert.deepEqual(bus.json()[b.id].fields.openingHoursSpecification.children.dayOfWeek.source.value,['https://schema.org/Sunday']);
+control(bus,'Source').fire('change','acf_field');control(bus,'Field').fire('input','business_days');assert.equal(bus.json()[b.id].fields.openingHoursSpecification.children.dayOfWeek.source.field,'business_days');
+control(bus,'Object').fire('change','items');click(bus,'Add item');assert.equal(bus.json()[b.id].fields.openingHoursSpecification.items.length,1);
+const legacyBlog={id:'legacy-blog',name:'Old blog',schema:'blog_posting',scope:'global',target:'',enabled:true,fields:{author:{mode:'object',children:{name:{mode:'value',source:{type:'static',value:'Existing author'},transform:'none'}}}}};
+const articleApp=mount({schemas:newSchemas,mode:'single',mappings:{[legacyBlog.id]:legacyBlog},central:{[org.id]:org,'agency-001':{id:'agency-001',schema:'travel_agency',name:'Agency'}},local:{}});
+assert.deepEqual(articleApp.json()[legacyBlog.id],legacyBlog,'Existing object author mapping loads unchanged');
+disclosure(articleApp,'author').fire('click');disclosure(articleApp,'name').fire('click');control(articleApp,'Value').fire('input','Edited author');
+assert.equal(articleApp.json()[legacyBlog.id].fields.author.children.name.source.value,'Edited author');
+control(articleApp,'Object').fire('change','reference');control(articleApp,'Mapping').fire('change','agency-001');assert.equal(articleApp.json()[legacyBlog.id].fields.author.reference,'agency-001');
+control(articleApp,'Object').fire('change','items');click(articleApp,'Add item');click(articleApp,'Map field');control(articleApp,'Value').fire('input','First author');click(articleApp,'Map field');control(articleApp,'Value',1).fire('change','Organization');
+assert.equal(articleApp.json()[legacyBlog.id].fields.author.items[0]['@type'].source.value,'Organization');
+click(articleApp,'Add item');assert.equal(articleApp.json()[legacyBlog.id].fields.author.items.length,2);
+console.log('PASS: Multi-day enum mapping, dynamic day source, single/list mode, legacy authors, subtype references and mixed authors.');
+
+// Preview requests are explicitly initiated and never submit the mapping form.
+async function previewChecks() {
+    const requests=[];const copied=[];
+    const graph={'@context':'https://schema.org','@graph':[
+        {'@type':'Organization','@id':'https://example.test/#xseo-org-00001','name':'Unsaved example'},
+        {'@type':'TouristTrip','@id':'https://example.test/trip/#xseo-trip-00001','provider':{'@id':'https://example.test/#xseo-org-00001'}}
+    ]};
+    let delayed;
+    const preview=mount({mode:'single',mappings:{[org.id]:org},central:{[org.id]:org},local:{},preview:{url:'/wp-admin/admin-ajax.php',nonce:'nonce',revision:'revision',operation:'edit',mapping:org.id}},undefined,{
+        navigator:{clipboard:{writeText:async value=>copied.push(value)}},
+        fetch:async (url,options)=>{
+            const params=Object.fromEntries(options.body);requests.push({url,options,params});
+            if(params.task==='search')return {ok:true,json:async()=>({success:true,data:{samples:[{id:11,label:'Public tour #11'}]}})};
+            if(params.sample==='11'&&requests.length===3)await new Promise(resolve=>delayed=resolve);
+            return {ok:true,json:async()=>({success:true,data:{graph,selected:graph['@graph'][0]['@id'],status:[{name:'Organization',emitted:true,messages:['Optional property omitted.']}],notes:[]}})};
+        }
+    });
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    assert.equal(requests.length,0,'Preview does not send a request on render');
+    click(preview,'Map field');control(preview,'Value').fire('input','Unsaved example');
+    assert.equal(requests.length,0,'Editing does not automatically preview');
+    const before=preview.hidden.value;
+    control(preview,'Search saved content').fire('input','Tour');click(preview,'Find samples');await tick();
+    assert.equal(requests[0].params.query,'Tour');assert.equal(requests[0].params.task,'search');
+    assert.equal(control(preview,'Sample content').value,'11');
+    click(preview,'Generate Preview');await tick();
+    assert.equal(requests[1].params.action,'xseo_schema_preview');assert.equal(requests[1].params.nonce,'nonce');
+    assert.equal(requests[1].options.method,'POST');assert.equal(requests[1].options.cache,'no-store');
+    assert.equal(JSON.parse(requests[1].params.payload)[org.id].fields.name.source.value,'Unsaved example');
+    const code=preview.all().find(n=>n.className==='xseo-schema-preview-code');
+    assert.equal(JSON.parse(code.value)['@type'],'Organization');
+    assert.equal(preview.hidden.value,before,'Preview never changes mapping save payload');
+    control(preview,'Output').fire('change','graph');assert.deepEqual(JSON.parse(code.value),graph);
+    assert.equal(requests.length,2,'Switching output uses existing result');
+    click(preview,'Copy JSON-LD');await tick();assert.deepEqual(JSON.parse(copied[0]),graph);
+    click(preview,'Generate Preview');await tick();assert(delayed);
+    control(preview,'Value').fire('input','Changed after request');delayed();await tick();
+    assert.equal(code.value,'','Late response cannot restore stale output after edits');
+    assert.equal(requests.length,3,'No request on further mapping edits');
+    assert(preview.all().filter(n=>n.tag==='button'&&['Find samples','Generate Preview','Copy JSON-LD'].includes(n.textContent)).every(n=>n.type==='button'),'Preview actions cannot submit save form');
+    console.log('PASS: Explicit stateless preview search and generation, unsaved payload, graph switch, copy, stale-response handling and no form submission.');
+}
+previewChecks().catch(error=>{console.error(error);process.exitCode=1;});

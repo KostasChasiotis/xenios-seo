@@ -61,6 +61,9 @@ final class Person extends Schema
 					schemaorg: Importance::Optional,
 					placement: FieldPlacement::Primary
 				),
+                new SchemaField('jobTitle', 'Job title', FieldValueType::Text, Importance::Optional, Importance::Optional),
+                new SchemaField('honorificPrefix', 'Honorific prefix', FieldValueType::Text, Importance::Optional, Importance::Optional),
+                new SchemaField('honorificSuffix', 'Honorific suffix', FieldValueType::Text, Importance::Optional, Importance::Optional),
 			]
 		);
 	}
@@ -89,7 +92,10 @@ final class Person extends Schema
 			$node['url'] = $url;
 		}
 
-		if (! empty($data['sameAs']) && is_array($data['sameAs'])) { $node['sameAs'] = array_values($data['sameAs']); }
+		foreach (['jobTitle', 'honorificPrefix', 'honorificSuffix'] as $key) {
+            if (($value = $this->cleanText($data[$key] ?? '')) !== '') { $node[$key] = $value; }
+        }
+        if (! empty($data['sameAs']) && is_array($data['sameAs'])) { $node['sameAs'] = array_values($data['sameAs']); }
         return $node;
 	}
 }

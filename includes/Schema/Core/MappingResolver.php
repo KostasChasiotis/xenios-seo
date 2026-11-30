@@ -18,6 +18,7 @@ final class MappingResolver
             if (--$this->remaining < 0) { throw new \OverflowException('Schema resolution budget exceeded.'); }
             $mode = $config['mode'] ?? '';
             $type = $field->type->value;
+            if ($type === 'object_list' && $field->allowSingle && in_array($mode, ['object', 'reference'], true)) { $type = 'object'; }
             if ($mode === 'reference' && $type === 'object') {
                 $value = $reference($config['reference'] ?? '', $field->schema);
             } elseif ($mode === 'object' && $type === 'object') {
@@ -43,9 +44,11 @@ final class MappingResolver
                 $value = $this->sources->resolve($config['source'] ?? [], $context, $loop);
                 $transform = $config['transform'] ?? 'none';
                 if ($transform !== 'none') { $value = $this->normalizer->normalize($value, $transform); }
-                $default = match ($type) { 'image' => 'image_url', 'image_list' => 'image_urls', 'url' => 'url', 'number' => 'number', 'integer' => 'integer', 'boolean' => 'boolean', 'date' => $transform === 'date_w3c' ? 'date_w3c' : 'date', 'time' => 'time', default => 'text' };
+                $default = match ($type) { 'image' => 'image_url', 'image_list' => 'image_urls', 'url' => 'url', 'number' => 'number', 'integer' => 'integer', 'boolean' => 'boolean', 'date' => $transform === 'date_w3c' ? 'date_w3c' : 'date', 'datetime' => 'date_w3c', 'time' => 'time', default => 'text' };
                 // Apply blueprint type even if the chosen transformer was incompatible.
-                if ($field->enumeration !== null) {
+                if ($type === 'text_list') {
+                    $value = array_values(array_unique(array_filter(array_map(fn($item) => $field->enumeration !== null ? EnumValue::normalize($field->enumeration, $item) : $this->normalizer->normalize($item, 'text'), is_array($value) ? $value : [$value]), static fn($item) => $item !== null && $item !== '')));
+                } elseif ($field->enumeration !== null) {
                     $value = EnumValue::normalize($field->enumeration, $value);
                 } elseif ($type === 'url_list') {
                     $value = array_values(array_unique(array_filter(array_map(fn($item) => $this->normalizer->normalize($item, 'url'), is_array($value) ? $value : [$value]))));

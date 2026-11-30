@@ -91,19 +91,68 @@ class Frontend
             return ['post' => null, 'term' => null, 'kind' => $kind, 'archive_type' => $archiveType, 'front' => false,
                 'url' => $url, 'identity' => $url, 'title' => static fn() => Meta::plain_text(wp_get_document_title()), 'description' => ''];
         }
+        return self::content_schema_context($post, $term, $index, is_front_page(), self::archive_page());
+    }
+
+    /** Same content context as the frontend, without changing the main query. */
+    private static function content_schema_context(int $post, ?\WP_Term $term, ?int $index, bool $front, int $page, bool $sample = false): array
+    {
         $id = $post ?: $index;
         $termLink = $term ? get_term_link($term) : '';
-        $identity = $post ? get_permalink($post) : ($term ? self::archive_page_url(is_wp_error($termLink) ? '' : $termLink, self::archive_page()) : self::archive_page_url($id ? get_permalink($id) : home_url('/'), self::archive_page()));
+        $identity = $post ? get_permalink($post) : ($term ? self::archive_page_url(is_wp_error($termLink) ? '' : $termLink, $page) : self::archive_page_url($id ? get_permalink($id) : home_url('/'), $page));
+        $canonical = $post ? (wp_get_canonical_url($post) ?: get_permalink($post)) : ($term ? self::term_canonical($term, $page) : self::index_canonical($index, $page));
+        // Core's canonical filter is deliberately query-bound; explicitly apply the same
+        // stored override for a first-page admin sample, without impersonating a query.
+        if ($sample && $post) {
+            $override = Meta::sanitize_canonical(get_post_meta($post, Meta::KEY_CANONICAL, true));
+            if ($override !== '') { $canonical = $override; }
+        }
         return [
             'post' => $id ? get_post($id) : null,
             'term' => $term,
             'kind' => $post ? 'post' : ($term ? 'term' : 'index'),
-            'front' => is_front_page(),
-            'url' => $post ? (wp_get_canonical_url($post) ?: get_permalink($post)) : ($term ? self::term_canonical($term) : self::index_canonical($index)),
+            'front' => $front,
+            'url' => $canonical,
             'identity' => $identity,
-            'title' => static fn() => $post ? self::compute_title($post) : ($term ? self::term_title($term) : self::index_title($index)),
+            'title' => static fn() => $post ? self::compute_title($post) : ($term ? self::term_title($term, $page) : self::index_title($index, $page)),
             'description' => static fn() => $post ? self::compute_description($post) : ($term ? self::term_description($term) : self::index_description($index)),
         ];
+    }
+
+    /** Admin preview only: public first-page samples, no query/global mutations. */
+    public static function schema_sample_context(string $kind, int $id = 0, string $type = ''): ?array
+    {
+        $static = get_option('show_on_front') === 'page';
+        $home = $static ? (int) get_option('page_on_front') : 0;
+        $index = $static ? (int) get_option('page_for_posts') : 0;
+        if ($kind === 'homepage' || $kind === 'index') {
+            if (! $static) {
+                return self::content_schema_context(0, null, 0, true, 1, true);
+            }
+            $id = $kind === 'homepage' ? $home : $index;
+            $kind = 'post';
+            if (! $id) { return null; }
+        }
+        if ($kind === 'post' && $id > 0) {
+            $object = get_post($id);
+            if (! $object instanceof \WP_Post || ! is_post_publicly_viewable($object) || $object->post_password !== '' || ! current_user_can('read_post', $id)) { return null; }
+            if ($static && $id === $index && $object->post_type === 'page') { return self::content_schema_context(0, null, $id, false, 1, true); }
+            return self::content_schema_context($id, null, null, $static && $id === $home, 1, true);
+        }
+        if ($kind === 'term' && $id > 0) {
+            $term = get_term($id);
+            if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy) || ! current_user_can('edit_term', $id)) { return null; }
+            return self::content_schema_context(0, $term, null, false, 1, true);
+        }
+        if ($kind === 'archive') {
+            $object = get_post_type_object($type);
+            if (! $object || ! $object->public || ! is_post_type_viewable($object) || ! $object->has_archive) { return null; }
+            $url = get_post_type_archive_link($type);
+            if (! $url) { return null; }
+            return ['post' => null, 'term' => null, 'kind' => 'post_type_archive', 'archive_type' => $type, 'front' => false,
+                'url' => $url, 'identity' => $url, 'title' => static fn() => Meta::format_title($object->labels->name), 'description' => ''];
+        }
+        return null;
     }
 
     private static function archive_page(): int
@@ -124,9 +173,9 @@ class Frontend
         return user_trailingslashit(rtrim($url, '/') . '/' . $wp_rewrite->pagination_base . '/' . $page, 'paged');
     }
 
-    private static function term_canonical(\WP_Term $term): string
+    private static function term_canonical(\WP_Term $term, ?int $page = null): string
     {
-        $page = self::archive_page();
+        $page ??= self::archive_page();
         // Never collapse different pages of an archive onto the page-one override.
         if ($page === 1) {
             $override = Meta::sanitize_canonical(get_term_meta($term->term_id, Meta::KEY_CANONICAL, true));
@@ -138,25 +187,25 @@ class Frontend
         return is_wp_error($link) ? '' : self::archive_page_url($link, $page);
     }
 
-    private static function term_title(\WP_Term $term): string
+    private static function term_title(\WP_Term $term, ?int $page = null): string
     {
         $custom = (string) get_term_meta($term->term_id, Meta::KEY_TITLE, true);
         $title = trim($custom) !== '' ? $custom : Meta::format_title($term->name);
-        return self::archive_title($title);
+        return self::archive_title($title, $page);
     }
 
-    private static function archive_title(string $title): string
+    private static function archive_title(string $title, ?int $page = null): string
     {
-        $page = self::archive_page();
+        $page ??= self::archive_page();
         if ($page > 1) {
             $title = ($title !== '' ? $title . ' - ' : '') . sprintf(__('Page %d', 'xenios-seo'), $page);
         }
         return $title;
     }
 
-    private static function index_canonical(int $id): string
+    private static function index_canonical(int $id, ?int $page = null): string
     {
-        $page = self::archive_page();
+        $page ??= self::archive_page();
         if ($id && $page === 1) {
             $override = Meta::sanitize_canonical(get_post_meta($id, Meta::KEY_CANONICAL, true));
             if ($override !== '') {
@@ -175,9 +224,9 @@ class Frontend
         return self::archive_page_url($url, $page);
     }
 
-    private static function index_title(int $id): string
+    private static function index_title(int $id, ?int $page = null): string
     {
-        return self::archive_title($id ? self::compute_title($id) : Meta::site_name());
+        return self::archive_title($id ? self::compute_title($id) : Meta::site_name(), $page);
     }
 
     private static function index_description(int $id): string

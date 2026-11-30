@@ -79,6 +79,7 @@ final class Config
             $field = $known[$key];
             $type = $field->type->value;
             $mode = $config['mode'] ?? 'value';
+            if ($type === 'object_list' && $field->allowSingle && in_array($mode, ['object', 'reference'], true)) { $type = 'object'; }
             if ($mode === 'reference' && $type === 'object') {
                 $output[$key] = ['mode' => 'reference', 'reference' => ($config['reference'] ?? '') === '' ? '' : self::id($config['reference'])];
             } elseif ($type === 'object') {

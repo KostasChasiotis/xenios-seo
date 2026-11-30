@@ -38,7 +38,8 @@ final class SchemaDateTime
 			$text = trim((string) $value);
             if (preg_match('/^\d{8}$/D', $text)) { $text = substr($text, 0, 4) . '-' . substr($text, 4, 2) . '-' . substr($text, 6, 2); }
             if (! preg_match('/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$/D', $text)) { return null; }
-            $date = new DateTimeImmutable($text);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $text)) { $format = 'Y-m-d'; }
+            $date = new DateTimeImmutable($text, function_exists('wp_timezone') ? wp_timezone() : new \DateTimeZone('UTC'));
             $errors = DateTimeImmutable::getLastErrors();
             return $errors && ($errors['warning_count'] || $errors['error_count']) ? null : new self($date, $format);
 		} catch (\Throwable) {

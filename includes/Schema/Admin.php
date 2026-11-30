@@ -3,7 +3,8 @@ declare(strict_types=1);
 namespace XeniosSEO\Schema;
 
 use XeniosSEO\Meta;
-use XeniosSEO\Schema\Core\{Config, MappingRepository, SchemaRegistry};
+use XeniosSEO\Frontend;
+use XeniosSEO\Schema\Core\{Config, MappingRepository, MappingTransfer, Preview, SchemaRegistry};
 use XeniosSEO\Schema\Enums\ValueTransformer;
 
 /** Admin-only schema authoring. A mapping can intentionally publish mapped values. */
@@ -12,6 +13,9 @@ final class Admin
     public static function init(): void {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_xseo_save_schemas', [self::class, 'saveSettings']);
+        add_action('admin_post_xseo_export_schemas', [self::class, 'exportSettings']);
+        add_action('admin_post_xseo_import_schemas', [self::class, 'importSettings']);
+        add_action('wp_ajax_xseo_schema_preview', [self::class, 'preview']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('add_meta_boxes', [self::class, 'postBox'], 10, 2);
         add_action('save_post', [self::class, 'savePost'], 20, 2);
@@ -63,6 +67,126 @@ final class Admin
         wp_safe_redirect(self::url(['updated' => $operation === 'delete' ? 'deleted' : 'saved']));
         exit;
     }
+    public static function exportSettings(): void {
+        if (! current_user_can('manage_options')) { wp_die('You cannot manage schema mappings.', '', ['response' => 403]); }
+        check_admin_referer('xseo_schema_export');
+        try {
+            $json = MappingTransfer::export(MappingRepository::all());
+        } catch (\Throwable $error) {
+            wp_die(esc_html($error->getMessage()), 'Schema export failed', ['back_link' => true, 'response' => 400]);
+        }
+        nocache_headers();
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="xenios-seo-schema-mappings.json"');
+        header('X-Content-Type-Options: nosniff');
+        echo $json;
+        exit;
+    }
+    public static function importSettings(): void {
+        if (! current_user_can('manage_options')) { wp_die('You cannot manage schema mappings.', '', ['response' => 403]); }
+        check_admin_referer('xseo_schema_import');
+        try {
+            $file = $_FILES['xseo_schema_file'] ?? null;
+            if (! is_array($file) || ($file['error'] ?? null) !== UPLOAD_ERR_OK || ! is_string($file['tmp_name'] ?? null) || ! is_uploaded_file($file['tmp_name'])) {
+                throw new \InvalidArgumentException('Choose a JSON export file. The upload could not be read.');
+            }
+            // Read the PHP temporary upload only. Do not create a Media Library item or persist the file.
+            $json = file_get_contents($file['tmp_name'], false, null, 0, MappingTransfer::MAX_BYTES + 1);
+            if ($json === false) { throw new \InvalidArgumentException('The import file could not be read.'); }
+            $revision = self::posted('xseo_schema_revision');
+            $plan = MappingTransfer::plan(MappingRepository::all(), $revision, $json, self::posted('xseo_retain_site_ids') === '1');
+            if ($plan['added'] > 0) {
+                if (! hash_equals(MappingRepository::revision(MappingRepository::all()), $revision)) {
+                    throw new \RuntimeException('Mappings changed in another session. Reload before importing.');
+                }
+                MappingRepository::save($plan['mappings']);
+                if (MappingRepository::all() !== $plan['mappings']) { throw new \RuntimeException('The saved configuration could not be verified. Reload the mapping list.'); }
+            }
+        } catch (\Throwable $error) {
+            wp_die(esc_html($error->getMessage()), 'Schema import failed', ['back_link' => true, 'response' => 400]);
+        }
+        wp_safe_redirect(self::url(['updated' => 'imported', 'added' => $plan['added'], 'skipped' => $plan['skipped'], 'reset' => $plan['reset']]));
+        exit;
+    }
+    /** Authenticated, read-only sample search and preview. Never calls saveSettings or saveLocal. */
+    public static function preview(): void {
+        nocache_headers();
+        if (! current_user_can('manage_options') || ! wp_verify_nonce(self::posted('nonce'), 'xseo_schema_preview')) {
+            wp_send_json_error(['message' => 'You cannot preview schema mappings. Reload the editor if your session expired.'], 403);
+        }
+        try {
+            $kind = self::posted('kind');
+            $type = self::posted('type');
+            if (self::posted('task') === 'search') {
+                wp_send_json_success(['samples' => self::samples($kind, $type, self::posted('query'))]);
+            }
+            if (self::posted('task') !== 'generate') { throw new \InvalidArgumentException('Unknown preview request.'); }
+            $rawId = self::posted('sample');
+            $sampleId = ctype_digit($rawId) ? (int) $rawId : 0;
+            $context = Frontend::schema_sample_context($kind, $sampleId, $type);
+            if (! $context || empty($context['identity'])) { throw new \InvalidArgumentException('Choose an available public sample. Private, protected and unpublished content cannot be previewed.'); }
+            $result = Preview::generate(MappingRepository::all(), self::posted('revision'), self::posted('operation'), self::posted('mapping'),
+                Config::decode(self::posted('payload')), $context, MappingRepository::local($context['post'] ?? $context['term'] ?? null));
+            $result['notes'] = [];
+            if (defined('XENIOS_SCHEMA_VERSION') || \XeniosSEO\Compat::conflicting_seo_active()) {
+                $result['notes'][] = 'Another SEO/schema plugin currently suppresses Xenios frontend output. This is a hypothetical graph if Xenios owns the output.';
+            }
+            if ($kind === 'archive') { $result['notes'][] = 'Archive SEO title uses the post type label and site name; query-dependent theme/title filters may differ on the frontend.'; }
+            $json = wp_json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE);
+            if (! is_string($json) || strlen($json) > 4194304) { throw new \InvalidArgumentException('The preview exceeds the 4 MiB output limit. Choose a smaller sample or mapping.'); }
+            wp_send_json_success($result);
+        } catch (\InvalidArgumentException | \JsonException | \RuntimeException $error) {
+            wp_send_json_error(['message' => $error->getMessage()], 400);
+        } catch (\Throwable $error) {
+            wp_send_json_error(['message' => 'The preview could not be generated.'], 500);
+        }
+    }
+    private static function samples(string $kind, string $type, string $query): array {
+        $query = trim($query);
+        if (strlen($query) > 200) { throw new \InvalidArgumentException('Search text is too long.'); }
+        $results = [];
+        if ($kind === 'post') {
+            $types = array_keys(array_filter(get_post_types(['public' => true], 'objects'), static fn($object) => is_post_type_viewable($object) && $object->name !== 'attachment'));
+            if ($type !== '') { $types = in_array($type, $types, true) ? [$type] : []; }
+            if (! $types) { return []; }
+            $args = ['post_type' => $types, 'post_status' => 'publish', 'has_password' => false, 'posts_per_page' => 25,
+                'ignore_sticky_posts' => true, 'no_found_rows' => true, 'cache_results' => false, 'update_post_meta_cache' => false, 'update_post_term_cache' => false];
+            if (ctype_digit($query) && (int) $query > 0) { $args['p'] = (int) $query; }
+            elseif ($query !== '') { $args['s'] = $query; }
+            foreach (get_posts($args) as $post) {
+                if (! $post instanceof \WP_Post || ! is_post_publicly_viewable($post) || $post->post_password !== '' || ! current_user_can('read_post', $post->ID)) { continue; }
+                $results[] = ['id' => $post->ID, 'label' => Meta::plain_text(html_entity_decode($post->post_title, ENT_QUOTES | ENT_HTML5, 'UTF-8')) . ' (' . $post->post_type . ' #' . $post->ID . ')'];
+            }
+        } elseif ($kind === 'term') {
+            $taxonomies = array_values(array_filter(get_taxonomies(['public' => true], 'names'), [Meta::class, 'supports_taxonomy']));
+            if ($type !== '') { $taxonomies = in_array($type, $taxonomies, true) ? [$type] : []; }
+            if (! $taxonomies) { return []; }
+            $args = ['taxonomy' => $taxonomies, 'hide_empty' => false, 'number' => 25, 'update_term_meta_cache' => false, 'cache_results' => false];
+            if (ctype_digit($query) && (int) $query > 0) { $args['include'] = [(int) $query]; }
+            elseif ($query !== '') { $args['search'] = $query; }
+            $terms = get_terms($args);
+            foreach (is_array($terms) ? $terms : [] as $term) {
+                if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy) || ! current_user_can('edit_term', $term->term_id)) { continue; }
+                $results[] = ['id' => $term->term_id, 'label' => Meta::plain_text(html_entity_decode($term->name, ENT_QUOTES | ENT_HTML5, 'UTF-8')) . ' (' . $term->taxonomy . ' #' . $term->term_id . ')'];
+            }
+        } else { throw new \InvalidArgumentException('Choose posts or terms to search.'); }
+        return $results;
+    }
+    private static function transferForm(array $mappings): void {
+        self::heading('Import / export schema mappings');
+        echo '<h2>Export</h2><p>Download all central schema mappings, including disabled mappings, static values and references. The file does not contain resolved content, media files, individual SEO fields or local post/term overrides. Keep it private if it contains business details.</p>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xseo_export_schemas">';
+        wp_nonce_field('xseo_schema_export');
+        submit_button('Export mappings', 'secondary', 'submit', false);
+        echo '</form><hr><h2>Import</h2><p>Import a Xenios SEO JSON export (maximum 100 mappings and 512 KiB of configuration). New mappings are disabled until you review and enable them. Identical existing mappings are skipped; a different mapping with the same ID rejects the entire import. Existing mappings and local overrides are never overwritten.</p>';
+        echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xseo_import_schemas"><input type="hidden" name="xseo_schema_revision" value="' . esc_attr(MappingRepository::revision($mappings)) . '">';
+        wp_nonce_field('xseo_schema_import');
+        echo '<p><label for="xseo_schema_file">JSON export file</label><br><input id="xseo_schema_file" type="file" name="xseo_schema_file" accept=".json,application/json" required></p>';
+        echo '<p><label><input type="checkbox" name="xseo_retain_site_ids" value="1"> Retain static media and post IDs (only for the same database)</label></p>';
+        echo '<p class="description">By default, static attachment IDs and static post-ID values are cleared; explicit image URLs in simple lists are retained. Other URLs, ACF field names, scope targets and static values are copied as configured. Check all site-specific values, referenced mappings and content types before enabling. No files or images are downloaded.</p>';
+        submit_button('Import mappings');
+        echo '</form>';
+    }
     public static function settings(): void {
         if (! current_user_can('manage_options')) { return; }
         $mappings = MappingRepository::all();
@@ -71,7 +195,9 @@ final class Admin
         $labels = SchemaRegistry::selectableLabels();
         echo '<div class="wrap xseo-schema-settings">';
         if (defined('XENIOS_SCHEMA_VERSION') || \XeniosSEO\Compat::conflicting_seo_active()) { echo '<div class="notice notice-warning"><p>Another SEO/schema plugin is active. Xenios SEO structured data will not be rendered until that plugin is deactivated.</p></div>'; }
-        if ($view === 'add') {
+        if ($view === 'transfer') {
+            self::transferForm($mappings);
+        } elseif ($view === 'add') {
             $slug = self::queried('schema');
             if (isset($labels[$slug])) {
                 $id = 'm-' . bin2hex(random_bytes(16));
@@ -135,9 +261,13 @@ final class Admin
         };
     }
     private static function mappingList(array $mappings, array $labels): void {
-        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a><hr class="wp-header-end">';
+        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'transfer'])) . '">Import / Export</a><hr class="wp-header-end">';
         $updated = self::queried('updated');
         if (in_array($updated, ['saved', 'deleted'], true)) { echo '<div class="notice notice-success is-dismissible"><p>' . ($updated === 'saved' ? 'Schema mapping saved.' : 'Schema mapping deleted.') . '</p></div>'; }
+        if ($updated === 'imported') {
+            $added = absint(self::queried('added')); $skipped = absint(self::queried('skipped')); $reset = absint(self::queried('reset'));
+            echo '<div class="notice notice-success is-dismissible"><p>' . esc_html(sprintf('Imported %d disabled mapping(s); skipped %d existing mapping(s); cleared %d static media/post value(s). Review and enable new mappings when ready.', $added, $skipped, $reset)) . '</p></div>';
+        }
         echo '<p>Configure independent schemas for the same content type or all supported pages. Only enabled mappings are emitted.</p>';
         echo '<table class="wp-list-table widefat fixed striped table-view-list xseo-schema-table"><thead><tr><th scope="col" class="column-primary">Mapping name</th><th scope="col">Schema type</th><th scope="col">Applies to</th><th scope="col">Status</th><th scope="col">Mapped properties</th></tr></thead><tbody>';
         if ($mappings === []) { echo '<tr class="no-items"><td colspan="5">No schema mappings yet.</td></tr>'; }
@@ -215,6 +345,12 @@ final class Admin
             'types' => $types, 'taxonomies' => $taxonomies, 'sources' => Config::SOURCES,
             'sourceFields' => ['post_field' => Config::POST_FIELDS, 'site_option' => Config::SITE_OPTIONS, 'author_field' => Config::AUTHOR_FIELDS, 'term_field' => Config::TERM_FIELDS, 'seo' => Config::SEO_FIELDS],
             'transforms' => array_map(fn($item) => $item->value, ValueTransformer::cases())];
+        if ($mode === 'single') {
+            $id = (string) array_key_first($mappings);
+            $state['preview'] = ['url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('xseo_schema_preview'),
+                'revision' => MappingRepository::revision($central), 'operation' => isset($central[$id]) ? 'edit' : 'add', 'mapping' => $id];
+            $state['archiveTypes'] = (object) array_map(static fn($type) => $type->label, array_filter(get_post_types(['public' => true], 'objects'), static fn($type) => $type->has_archive && is_post_type_viewable($type)));
+        }
         $value = wp_json_encode($mode === 'local' ? $local : $mappings, JSON_INVALID_UTF8_SUBSTITUTE);
         echo '<div class="xseo-schema-editor"><input type="hidden" name="xseo_schema_payload" value="' . esc_attr($value) . '"><script type="application/json" class="xseo-schema-state">' . wp_json_encode($state, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) . '</script><div class="xseo-schema-ui"></div><noscript>Enable JavaScript to edit structured data.</noscript></div>';
     }

@@ -373,6 +373,41 @@ $GLOBALS['home'] = false;
 $GLOBALS['singular'] = true;
 $GLOBALS['post'] = $old_post;
 $t->same(false, Compat::conflicting_seo_active(), 'No SEO plugin detected');
+// Preview context uses explicit public sample IDs and first-page metadata, not the main query.
+function get_post($id) { $post = new WP_Post(); $post->ID=$id; $post->post_type=$id===2||$id===3?'page':'post'; $post->post_password=$id===4?'protected':''; return $id===99?null:$post; }
+function get_term($id) { $term=new WP_Term(); $term->term_id=$id; $term->taxonomy=$id===2?'hidden':'category'; return $term; }
+function current_user_can($cap,$id) { return $id!==5; }
+function get_post_type_object($type) { return $type==='tour'?(object)['public'=>true,'has_archive'=>true,'labels'=>(object)['name'=>'Tours']]:null; }
+function is_post_type_viewable($type) { return $type->public; }
+function get_post_type_archive_link($type) { return 'https://example.test/tours/'; }
+$GLOBALS['public']=true;$GLOBALS['singular']=false;$GLOBALS['preview']=false;$GLOBALS['home']=false;$GLOBALS['archive']='';$GLOBALS['paged']=4;
+$GLOBALS['options']['show_on_front']='page';$GLOBALS['options']['page_on_front']=2;$GLOBALS['options']['page_for_posts']=3;
+$GLOBALS['meta'][1][Meta::KEY_CANONICAL]='https://example.test/custom/';
+$sampleBefore=$GLOBALS['post'];$sampleOptions=$GLOBALS['options'];$sampleMeta=$GLOBALS['meta'];
+$sample=Frontend::schema_sample_context('post',1);
+$t->same('post',$sample['kind'],'Preview resolves explicit public post');
+$t->same('https://example.test/custom/',$sample['url'],'Preview applies stored canonical without singular query');
+$t->same(1,$sample['post']->ID,'Preview never inherits unrelated loop post');
+$t->same(null,Frontend::schema_sample_context('post',4),'Preview rejects password-protected post');
+$t->same(null,Frontend::schema_sample_context('post',5),'Preview rejects unreadable post');
+$t->same(null,Frontend::schema_sample_context('post',99),'Preview rejects missing post');
+$GLOBALS['public']=false;$t->same(null,Frontend::schema_sample_context('post',1),'Preview rejects non-public content');$GLOBALS['public']=true;
+$t->same('term',Frontend::schema_sample_context('term',1)['kind'],'Preview resolves public taxonomy term');
+$t->same(null,Frontend::schema_sample_context('term',2),'Preview rejects non-public taxonomy');
+$t->check(!str_contains(Frontend::schema_sample_context('term',1)['title'](),'Page 4'),'Preview taxonomy title always first page');
+$t->same('index',Frontend::schema_sample_context('post',3)['kind'],'Assigned posts page previews as index');
+$t->same(3,Frontend::schema_sample_context('index')['post']->ID,'Index sample resolves assigned page');
+$t->same(true,Frontend::schema_sample_context('homepage')['front'],'Static homepage sample recognized');
+$t->same(2,Frontend::schema_sample_context('homepage')['post']->ID,'Homepage sample resolves assigned page');
+$t->same('post_type_archive',Frontend::schema_sample_context('archive',0,'tour')['kind'],'Preview supports public post type archive');
+$t->same(null,Frontend::schema_sample_context('archive',0,'missing'),'Preview rejects nonexistent archive');
+$t->same($sampleBefore,$GLOBALS['post'],'Preview does not mutate current post');
+$t->same($sampleOptions,$GLOBALS['options'],'Preview context does not persist options');
+$t->same($sampleMeta,$GLOBALS['meta'],'Preview context does not persist metadata');
+$GLOBALS['options']['show_on_front']='posts';
+$t->same('index',Frontend::schema_sample_context('homepage')['kind'],'Latest posts homepage previews as index');
+$t->same(null,Frontend::schema_sample_context('homepage')['post'],'Latest posts homepage has no loop post');
+$GLOBALS['public']=true;$GLOBALS['singular']=true;$GLOBALS['preview']=false;$GLOBALS['home']=false;$GLOBALS['archive']='';$GLOBALS['paged']=1;
 if (true) { class WPSEO_Frontend {} }
 $t->same(true, Compat::conflicting_seo_active(), 'Yoast class detection without version constant');
 $t->same('Other SEO title', Frontend::filter_document_title('Other SEO title'), 'Conflicting SEO title unchanged');
