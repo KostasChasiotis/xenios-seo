@@ -79,7 +79,8 @@ final class Product extends Schema
 					schemaorg: Importance::Optional,
 					placement: FieldPlacement::Primary,
 					schema: Brand::slug(),
-					children: Brand::blueprint()->fields
+					children: Brand::blueprint()->fields,
+					description: __('Map a Brand object or reference an Organization, including a LocalBusiness subtype, when it is the product brand.', 'xenios-seo')
 				),
 				new SchemaField(
 					key: 'offers',

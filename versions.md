@@ -1,5 +1,27 @@
 # Xenios SEO versions
 
+## 1.3.0 — mapping workflow and additional schemas
+
+- Save add/edit mappings and return to the saved mapping edit screen, with a refreshed revision and success notice. Delete continues to return to the list.
+- Replace the separate search box, Find button and results dropdown with a single debounced, keyboard-accessible search-select field for public posts/terms in the stateless preview. Existing sample type filters and explicit Generate Preview action remain; discard stale search/preview responses and never persist sample selection.
+- Register Event, VideoObject, VacationRental, TouristDestination and ProfilePage with reusable venue, performer, ticket, clip, broadcast, interaction, rental accommodation and profile definitions. Add schema-specific controlled values and preserve false-valued amenities. Explicit mapping references only; automatic schema relationships removed from the roadmap by user request. No database changes, frontend assets or dependencies. See docs/schema-coverage.md for Google properties and limitations.
+
+Verification: 182 metadata + 661 schema PHP checks (843 total), both Node editor suites, standalone Chromium search-select/preview checks using all five new blueprints, syntax and package checks passed locally. Actual WordPress HTTP regressions added; Docker and live admin validation pending. User reports v1.2.4 brand fix works; last explicitly user-confirmed full automated baseline v1.2.1.
+
+## 1.2.4 — Product brand references
+
+- Accept Organization and its subtypes as compatible targets for Product.brand, in addition to the existing nested Brand definition. The same active TravelAgency mapping can represent both brand and seller by reference. Existing IDs, nested mappings and storage are unchanged. Incompatible, invalid and disabled targets remain omitted.
+- Add editor-blueprint, resolver, graph, preview and HTTP regression checks. Google merchant-listing documentation specifically describes Brand.name; nested Brand remains available.
+
+Verification: 182 metadata + 593 schema PHP checks (775 total), both Node editor suites, PHP/JS syntax and package checks passed locally. Full Docker and real WordPress verification remain pending. Latest user-confirmed automated baseline remains v1.2.1.
+
+## 1.2.3 — native static date and time pickers
+
+- Use blueprint-driven native date and time inputs in central and local schema editors, including nested properties. Date/time fields use a date picker with optional time and UTC offset; a blank offset uses the site timezone.
+- Display compatible legacy date/time values without rewriting saved data. Preserve unrepresentable values until explicitly replaced or cleared. Dynamic sources, transformations, preview, storage and frontend validation remain unchanged.
+
+Verification: 182 metadata + 565 schema PHP checks (747 total), both Node editor suites, standalone Chromium checks with actual Organization, Article and Restaurant blueprints at 1180px and 430px, syntax and package checks passed locally. Docker integration and real WordPress admin verification pending. Latest user-confirmed full automated baseline is v1.2.1; v1.2.2 has not been explicitly confirmed.
+
 ## 1.2.2 — stateless JSON-LD preview
 
 - Add authenticated, nonce-protected, on-demand AJAX sample search and preview in central mapping add/edit screens. Uses saved public posts, terms, homepage, posts index and first-page post type archives; rejects private/protected/unreadable content. No automatic requests while editing.

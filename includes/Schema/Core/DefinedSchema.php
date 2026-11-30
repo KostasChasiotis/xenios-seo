@@ -69,7 +69,7 @@ abstract class DefinedSchema extends Schema
             } else {
                 $value = $normalizer->normalize($value, match ($type) {
                     T::Image => 'image_url', T::ImageList => 'image_urls', T::Url => 'url', T::Number => 'number',
-                    T::Integer => 'integer', T::Boolean => 'boolean', T::Date => 'date', T::DateTime => 'date_w3c', T::Time => 'time', default => 'text',
+                    T::Integer => 'integer', T::Boolean => 'boolean', T::TextOrBoolean => 'none', T::Date => 'date', T::DateTime => 'date_w3c', T::Time => 'time', default => 'text',
                 });
             }
             if ($value !== null && $value !== '' && $value !== []) { $node[$field->key] = $value; }

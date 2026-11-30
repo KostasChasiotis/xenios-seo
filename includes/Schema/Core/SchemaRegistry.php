@@ -5,6 +5,25 @@ declare(strict_types=1);
 namespace XeniosSEO\Schema\Core;
 
 use XeniosSEO\Schema\Schemas\FAQPage;
+use XeniosSEO\Schema\Schemas\Event;
+use XeniosSEO\Schema\Schemas\EventOffer;
+use XeniosSEO\Schema\Schemas\Place;
+use XeniosSEO\Schema\Schemas\Performer;
+use XeniosSEO\Schema\Schemas\VideoObject;
+use XeniosSEO\Schema\Schemas\ProfileEntity;
+use XeniosSEO\Schema\Schemas\ProfilePage;
+use XeniosSEO\Schema\Schemas\InteractionCounter;
+use XeniosSEO\Schema\Schemas\Clip;
+use XeniosSEO\Schema\Schemas\BroadcastEvent;
+use XeniosSEO\Schema\Schemas\SeekToAction;
+use XeniosSEO\Schema\Schemas\VacationRental;
+use XeniosSEO\Schema\Schemas\Accommodation;
+use XeniosSEO\Schema\Schemas\Occupancy;
+use XeniosSEO\Schema\Schemas\FloorSize;
+use XeniosSEO\Schema\Schemas\BedDetails;
+use XeniosSEO\Schema\Schemas\LocationFeatureSpecification;
+use XeniosSEO\Schema\Schemas\RentalReview;
+use XeniosSEO\Schema\Schemas\TouristDestination;
 use XeniosSEO\Schema\Schemas\Article;
 use XeniosSEO\Schema\Schemas\NewsArticle;
 use XeniosSEO\Schema\Schemas\LocalBusiness;
@@ -60,6 +79,25 @@ final class SchemaRegistry
     {
         $classes = [
             FAQPage::class,
+            Event::class,
+            EventOffer::class,
+            Place::class,
+            Performer::class,
+            VideoObject::class,
+            ProfileEntity::class,
+            ProfilePage::class,
+            InteractionCounter::class,
+            Clip::class,
+            BroadcastEvent::class,
+            SeekToAction::class,
+            VacationRental::class,
+            Accommodation::class,
+            Occupancy::class,
+            FloorSize::class,
+            BedDetails::class,
+            LocationFeatureSpecification::class,
+            RentalReview::class,
+            TouristDestination::class,
             Article::class,
             NewsArticle::class,
             LocalBusiness::class,
@@ -111,9 +149,16 @@ final class SchemaRegistry
         $base = self::get($expected);
         $candidate = self::get($actual);
         if (! $base || ! $candidate) { return false; }
-        if ($base instanceof \XeniosSEO\Schema\Schemas\Author) {
+        // Schema.org brand accepts Brand or Organization (including its subtypes).
+        if ($base instanceof Brand) {
+            return $candidate instanceof Brand || $candidate instanceof Organization;
+        }
+        if ($base instanceof \XeniosSEO\Schema\Schemas\Author || $base instanceof ProfileEntity) {
             return $candidate instanceof Person || $candidate instanceof Organization;
         }
+        if ($base instanceof Performer) { return $candidate instanceof Person; }
+        if ($base instanceof Place) { return $candidate instanceof TouristAttraction || $candidate instanceof TouristDestination || $candidate instanceof LocalBusiness; }
+        if ($base instanceof WebPage && $candidate instanceof ProfilePage) { return true; }
         if ($base instanceof \XeniosSEO\Schema\Schemas\ReviewedItem) {
             return $candidate instanceof Organization || \XeniosSEO\Schema\Enums\ReviewedType::tryFrom($candidate::type()) !== null;
         }

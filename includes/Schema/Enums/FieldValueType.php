@@ -11,6 +11,7 @@ enum FieldValueType: string
     case Number = 'number';
     case Integer = 'integer';
     case Boolean = 'boolean';
+    case TextOrBoolean = 'text_or_boolean';
     case Url = 'url';
     case UrlList = 'url_list';
     case Date = 'date';

@@ -61,6 +61,70 @@
     wrap.append(el('p', multiple ? 'Select images from the Media Library, or enter URLs or attachment IDs, one per line.' : 'Select an image from the Media Library, or enter an image URL or attachment ID.', 'description'));
     return wrap;
   }
+  // Match the date/time formats already accepted by the schema engine. Convert
+  // for display only: opening a property must never rewrite a saved mapping.
+  function dateParts(value) {
+    const raw = String(value ?? '').trim();
+    const iso = raw.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    const parts = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(iso);
+    if (!parts) return null;
+    const [, year, month, day, hour, minute, second, offset] = parts;
+    const y = Number(year), m = Number(month), d = Number(day);
+    const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+    if (y < 1 || m < 1 || m > 12 || d < 1 || d > [31,leap ? 29 : 28,31,30,31,30,31,31,30,31,30,31][m-1]) return null;
+    if (hour !== undefined && (+hour > 23 || +minute > 59 || (second !== undefined && +second > 59))) return null;
+    return {date:year+'-'+month+'-'+day, time:hour === undefined ? '' : hour+':'+minute+(second === undefined ? '' : ':'+second), offset:offset || ''};
+  }
+  function timeValue(value) {
+    const raw = String(value ?? '').toLowerCase().replace(/\s+/g, '');
+    const military = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(raw);
+    if (military && +military[1] < 24 && +military[2] < 60 && (!military[3] || +military[3] < 60)) {
+      return military[1].padStart(2, '0')+':'+military[2]+(military[3] ? ':'+military[3] : '');
+    }
+    const meridiem = /^(\d{1,2}):(\d{2})(am|pm)$/.exec(raw);
+    if (meridiem && +meridiem[1] >= 1 && +meridiem[1] <= 12 && +meridiem[2] < 60) {
+      return String(+meridiem[1] % 12 + (meridiem[3] === 'pm' ? 12 : 0)).padStart(2, '0')+':'+meridiem[2];
+    }
+    return '';
+  }
+  function staticDateEditor(field, source, change) {
+    const wrap = el('div', undefined, 'xseo-schema-temporal');
+    const withTime = field.type === 'datetime', timeOnly = field.type === 'time';
+    const saved = source.value;
+    const parts = timeOnly ? null : dateParts(saved);
+    const date = timeOnly ? null : el('input');
+    const time = (withTime || timeOnly) ? el('input') : null;
+    const offset = withTime ? el('input') : null;
+    if (date) { date.type = 'date'; date.value = parts?.date || ''; }
+    if (time) { time.type = 'time'; time.step = '1'; time.value = timeOnly ? timeValue(saved) : parts?.time || ''; }
+    if (offset) { offset.type = 'text'; offset.value = parts?.offset || ''; offset.placeholder = 'Site timezone'; offset.disabled = !time.value; }
+    const controls = el('div', undefined, 'xseo-schema-temporal-controls');
+    if (date) controls.append(labelled(withTime ? 'Date' : 'Value', date));
+    if (time) controls.append(labelled(withTime ? 'Time (optional)' : 'Value', time));
+    if (offset) controls.append(labelled('UTC offset (optional)', offset));
+    wrap.append(controls);
+    const legacy = el('p', '', 'description');
+    const valid = timeOnly ? Boolean(time.value) : Boolean(date.value);
+    legacy.hidden = valid || saved === '' || saved === null || saved === undefined;
+    if (!legacy.hidden) legacy.textContent = 'Saved value cannot be displayed in the picker: '+String(saved)+'. It is preserved until you select a new value or clear it.';
+    wrap.append(legacy);
+    function update() {
+      if (offset) offset.disabled = !time.value;
+      source.value = timeOnly ? time.value : date.value;
+      if (withTime && date.value && time.value) source.value += 'T'+time.value+offset.value.trim();
+      legacy.hidden = true;
+      change(source);
+    }
+    [date,time,offset].filter(Boolean).forEach(node => node.addEventListener('input', update));
+    wrap.append(button('Clear value', () => {
+      if (date) date.value = '';
+      if (time) time.value = '';
+      if (offset) offset.value = '';
+      update();
+    }));
+    if (withTime) wrap.append(el('p','Leave time empty for a date-only value. With a time, leave the UTC offset empty to use the WordPress site timezone, or enter an offset such as +02:00 or Z.','description'));
+    return wrap;
+  }
   function input(value, fn, placeholder = '') {
     const node = el('input'); node.type = 'text'; node.value = value || ''; node.placeholder = placeholder;
     node.addEventListener('input', () => fn(node.value)); return node;
@@ -140,6 +204,8 @@
           wrap.append(group);
         } else if (Object.keys(field.choices || {}).length) {
           wrap.append(labelled('Value', select({'':'Choose a value', ...field.choices}, enumSelection(field, source.value), value => { source.value = value; change(source); })));
+        } else if (['date','datetime','time'].includes(field.type)) {
+          wrap.append(staticDateEditor(field, source, change));
         } else {
           const array = ['image_list','url_list','text_list'].includes(field.type);
           const image = ['image','image_list'].includes(field.type);
@@ -305,8 +371,19 @@
       const kind = select({post:'Post / page / custom post',term:'Taxonomy term',homepage:'Homepage',index:'Posts index',archive:'Post type archive'}, initialKind, resetSample);
       const typeWrap = el('div');
       const searchWrap = el('div', undefined, 'xseo-schema-preview-search');
-      const query = input('', () => resetResults(), 'Search by title, name or ID');
-      const samples = el('select');
+      // Search and selection are one combobox. Its selected ID is kept separately
+      // from the editable label and never enters the mapping's save payload.
+      const query = el('input'); query.type='text'; query.placeholder='Search by title, name or ID';
+      query.autocomplete='off'; query.maxLength=200; query.setAttribute('role','combobox');
+      query.setAttribute('aria-autocomplete','list'); query.setAttribute('aria-expanded','false');
+      const suggestions=el('div',undefined,'xseo-schema-sample-options'); suggestions.id=id(); suggestions.hidden=true;
+      suggestions.setAttribute('role','listbox'); suggestions.setAttribute('aria-label','Matching public content'); query.setAttribute('aria-controls',suggestions.id);
+      const picker=el('div',undefined,'xseo-schema-sample-picker');
+      const sampleStatus=el('div','','description'); sampleStatus.setAttribute('role','status');
+      let selectedId='', selectedLabel='', choices=[], highlighted=-1, searchTimer=null, opened=false;
+      const clearSample=button('Clear selection',()=>{resetResults();query.focus();});
+      clearSample.disabled=true;
+      picker.append(labelled('Sample content',query),suggestions,clearSample,sampleStatus);
       const status = el('p', '', 'description'); status.setAttribute('role','status');
       const diagnostics = el('div',undefined,'xseo-schema-preview-diagnostics');
       const code = el('textarea',undefined,'xseo-schema-preview-code'); code.readOnly=true; code.rows=14; code.spellcheck=false; code.setAttribute('aria-label','JSON-LD preview');
@@ -321,21 +398,50 @@
         } catch (_) { code.focus(); code.select(); status.textContent='JSON-LD selected. Use your browser copy command.'; }
       });
       const generate = button('Generate Preview', generatePreview, 'button button-secondary');
-      const search = button('Find samples', findSamples);
       const actions = el('div',undefined,'xseo-schema-row'); actions.append(generate,copy);
       const options = el('div',undefined,'xseo-schema-preview-options');
       options.append(labelled('Sample type',kind),typeWrap);
-      searchWrap.append(labelled('Search saved content',query),search,labelled('Sample content',samples));
+      searchWrap.append(picker);
       panel.append(el('h2','JSON-LD preview'),el('p','Uses saved public content and the current unsaved mapping. Saved local overrides and other active mappings still apply. Nothing is saved. Preview is for the first page only. Use the complete graph to validate references.','description'),options,searchWrap,labelled('Output',view),actions,status,diagnostics,code);
-      query.addEventListener('keydown',event=>{ if(event.key==='Enter'){event.preventDefault();findSamples();} });
-      samples.addEventListener('change',()=>clearResult('Sample changed. Generate a new preview.'));
+      query.addEventListener('focus',()=>{if(!selectedId){scheduleSearch(0);}});
+      query.addEventListener('input',()=>{
+        selectedId='';selectedLabel='';clearSample.disabled=true;clearResult('Sample changed. Generate a new preview.');scheduleSearch(250);
+      });
+      query.addEventListener('blur',()=>closeSuggestions());
+      query.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){event.preventDefault();closeSuggestions();return;}
+        if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+          event.preventDefault();if(!opened){scheduleSearch(0);return;} if(!choices.length)return;
+          highlighted=event.key==='ArrowDown'?(highlighted+1)%choices.length:(highlighted<=0?choices.length-1:highlighted-1);updateHighlight();return;
+        }
+        if(event.key==='Enter'){event.preventDefault();if(opened&&highlighted>=0&&choices[highlighted])chooseSample(choices[highlighted]);else if(!selectedId)scheduleSearch(0);}
+      });
       function clearResult(message='') {
         generation++; result=null; code.value=''; copy.disabled=true; diagnostics.replaceChildren(); status.textContent=message;
       }
+      function closeSuggestions() {
+        searchGeneration++; if(searchTimer!==null){window.clearTimeout(searchTimer);searchTimer=null;}
+        opened=false;choices=[];highlighted=-1;suggestions.hidden=true;suggestions.replaceChildren();
+        query.setAttribute('aria-expanded','false');query.removeAttribute('aria-activedescendant');
+        sampleStatus.textContent='';
+      }
       function resetResults() {
-        searchGeneration++;
-        const opt=el('option','Find and select sample content');opt.value='';samples.replaceChildren(opt);samples.value='';
-        clearResult('');
+        closeSuggestions();selectedId='';selectedLabel='';query.value='';clearSample.disabled=true;clearResult('');
+      }
+      function chooseSample(sample) {
+        selectedId=String(sample.id);selectedLabel=String(sample.label);query.value=selectedLabel;clearSample.disabled=false;
+        closeSuggestions();clearResult('Sample selected. Generate a preview.');
+      }
+      function updateHighlight(){
+        Array.from(suggestions.children).forEach((option,i)=>{option.setAttribute('aria-selected',String(i===highlighted));});
+        if(highlighted>=0&&suggestions.children[highlighted]){const option=suggestions.children[highlighted];query.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
+        else query.removeAttribute('aria-activedescendant');
+      }
+      function scheduleSearch(delay){
+        closeSuggestions();if(!['post','term'].includes(kind.value))return;
+        opened=true;query.setAttribute('aria-expanded','true');suggestions.hidden=false;
+        const token=++searchGeneration;sampleStatus.textContent='Searching public content...';
+        searchTimer=window.setTimeout(()=>{searchTimer=null;findSamples(token);},delay);
       }
       function resetSample() {
         const choicesForKind=kind.value==='term'?state.taxonomies:kind.value==='archive'?state.archiveTypes||{}:state.types;
@@ -358,18 +464,22 @@
         if(!response.ok||!payload.success) throw new Error(payload.data?.message||'Preview request failed. Reload the editor and try again.');
         return payload.data;
       }
-      async function findSamples() {
-        if(!['post','term'].includes(kind.value)) return;
-        resetResults();const token=++searchGeneration;
-        status.textContent='Finding public content…';
+      async function findSamples(token) {
+        if(token!==searchGeneration||!opened)return;
         try {
           const data=await request({...parameters('search'),query:query.value});
-          if(token!==searchGeneration)return;
-          const first=el('option','Choose a sample');first.value='';samples.replaceChildren(first);
-          for(const sample of data.samples){const opt=el('option',sample.label);opt.value=String(sample.id);samples.append(opt);}
-          samples.value=data.samples.length===1?String(data.samples[0].id):'';
-          status.textContent=data.samples.length?`${data.samples.length} sample(s) found. Select one and generate the preview.`:'No public content found. Try a different search.';
-        } catch(error){if(token===searchGeneration)status.textContent=error.message||'Sample search failed.';}
+          if(token!==searchGeneration||!opened)return;
+          choices=Array.isArray(data.samples)?data.samples:[];highlighted=-1;
+          suggestions.replaceChildren();
+          choices.forEach((sample,i)=>{
+            const option=el('div',String(sample.label),'xseo-schema-sample-option');option.id=suggestions.id+'-'+i;
+            option.setAttribute('role','option');option.setAttribute('aria-selected','false');
+            // Prevent the textbox from blurring before a pointer selection is committed.
+            option.addEventListener('mousedown',event=>event.preventDefault());option.addEventListener('click',()=>chooseSample(sample));suggestions.append(option);
+          });
+          if(!choices.length){opened=false;suggestions.hidden=true;query.setAttribute('aria-expanded','false');}
+          sampleStatus.textContent=choices.length?'Choose a result ('+choices.length+' found).':'No public content found. Try a different search.';
+        }catch(error){if(token===searchGeneration){opened=false;suggestions.hidden=true;query.setAttribute('aria-expanded','false');sampleStatus.textContent=error.message||'Sample search failed.';}}
       }
       function showResult() {
         if(!result)return;
@@ -379,12 +489,12 @@
         copy.disabled=!code.value;
       }
       async function generatePreview() {
-        if(['post','term'].includes(kind.value)&&!samples.value){status.textContent='Select a sample first.';return;}
+        if(['post','term'].includes(kind.value)&&(!selectedId||query.value!==selectedLabel)){status.textContent='Select a sample first.';return;}
         if(kind.value==='archive'&&!currentType){status.textContent='Select an archive first.';return;}
         clearResult('Generating preview…');const token=++generation;
         const payload=JSON.stringify(mappings);
         try {
-          const data=await request({...parameters('generate'),sample:samples.value,revision:state.preview.revision,operation:state.preview.operation,mapping:state.preview.mapping,payload});
+          const data=await request({...parameters('generate'),sample:selectedId,revision:state.preview.revision,operation:state.preview.operation,mapping:state.preview.mapping,payload});
           if(token!==generation)return;
           result=data; showResult();
           status.textContent=data.selected?'Selected mapping emitted.':'Selected mapping did not emit a node. See details below.';

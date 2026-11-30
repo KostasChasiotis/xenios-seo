@@ -127,6 +127,12 @@ $t->same(null,SchemaDate::fromMixed('2026-02-31'),'Invalid date rejected');
 $t->same('2026-11-27',SchemaDate::fromMixed('20261127')->value(),'ACF compact date supported');
 $t->same(null,SchemaDateTime::fromMixed(''),'Blank date-time not fabricated');
 $t->same(null,SchemaTime::fromMixed('25:00'),'Invalid time rejected');
+$t->same('2024-02-29',SchemaDate::fromMixed('2024-02-29')->value(),'Native date picker leap date accepted');
+$t->same('2026-11-12',SchemaDateTime::fromMixed('2026-11-12')->value(),'Native date/time picker date-only accepted');
+$t->same('2026-11-12T09:15:00+02:00',SchemaDateTime::fromMixed('2026-11-12T09:15:00+02:00')->value(),'Native date/time picker explicit offset preserved');
+$t->same('2026-11-12T09:15:00+00:00',SchemaDateTime::fromMixed('2026-11-12T09:15:00Z')->value(),'Native date/time picker UTC accepted');
+$t->same('00:30:00',SchemaTime::fromMixed('00:30')->value(),'Native time picker minute precision accepted');
+$t->same('18:30:45',SchemaTime::fromMixed('18:30:45')->value(),'Native time picker second precision accepted');
 $t->same(-3.5,(new ValueNormalizer())->normalize('-3.5','number'),'Negative coordinates preserved');
 $t->same('',(new ValueNormalizer())->normalize(3,'post_url'),'Nonpublic linked post URL rejected');
 $t->same('',(new ValueNormalizer())->normalize(2,'post_title'),'Protected linked post title rejected');
@@ -351,6 +357,37 @@ foreach ($businessSlugs as $slug=>$type) {
     $t->same([],$familyGraph([$mapping('business-001',$slug,['name'=>$static('No address')])]),$type.' missing address suppressed');
     $t->same([],$familyGraph([$mapping('business-001',$slug,['name'=>$static('No address'),'address'=>$object([])])]),$type.' empty address suppressed');
 }
+// Product.brand accepts a nested Brand or a reference to an Organization subtype.
+$brandField=array_column(\XeniosSEO\Schema\Schemas\Product::blueprint()->toArray()['fields'],null,'key')['brand'];
+$t->check(in_array('organization',$brandField['referenceSchemas'],true),'Product brand editor exposes Organization');
+$t->check(!in_array('person',$brandField['referenceSchemas'],true),'Product brand editor excludes unrelated schema types');
+$t->check(!in_array('product',$brandField['referenceSchemas'],true),'Product brand editor excludes Product');
+$brandProduct=$product;
+$brandProduct['fields']['brand']=$reference('org-00001');
+foreach (['organization'=>'Organization']+$businessSlugs as $slug=>$type) {
+    $brandTarget=$mapping('org-00001',$slug,$requiredBusiness);
+    $brandGraph=$familyGraph([$brandProduct,$brandTarget]);
+    $t->check(in_array($slug,$brandField['referenceSchemas'],true),'Product brand editor exposes '.$type);
+    $t->same(['@id'=>$brandGraph[$type]['@id']??null],$brandGraph['Product']['brand']??null,'Product brand references '.$type);
+    $t->same($brandGraph['Product']['brand'],$brandGraph['Product']['offers']['seller']??null,'Brand and seller share the same '.$type.' identity');
+}
+$brandTarget=$mapping('org-00001','travel_agency',$requiredBusiness);
+$brandConfig=Config::mappings([$brandProduct,$brandTarget]);
+$brandPreview=\XeniosSEO\Schema\Core\Preview::generate($brandConfig,MappingRepository::revision($brandConfig),'edit',$brandProduct['id'],[$brandProduct],$context,[]);
+$brandStatus=array_column($brandPreview['status'],null,'name');
+$t->same([], $brandStatus[$brandProduct['id']]['messages']??null,'Valid brand reference does not trigger preview omission');
+$t->same(SchemaManager::graph(MappingRepository::effective($brandConfig,[],$context),$context),$brandPreview['graph']['@graph'],'Brand preview and frontend graph agree');
+$brandTarget['enabled']=false;
+$disabledBrandNodes=array_column(SchemaManager::graph(MappingRepository::effective(Config::mappings([$brandProduct,$brandTarget]),[],$context),$context),null,'@type');
+$t->check(isset($disabledBrandNodes['Product'])&&!isset($disabledBrandNodes['Product']['brand'])&&!isset($disabledBrandNodes['TravelAgency']),'Disabled brand reference omitted without losing Product');
+$badBrand=$familyGraph([$brandProduct,$mapping('org-00001','person',['name'=>$static('Person')])]);
+$t->check(isset($badBrand['Product'])&&!isset($badBrand['Product']['brand']),'Incompatible brand reference omitted');
+$invalidBrand=$familyGraph([$brandProduct,$mapping('org-00001','travel_agency',['name'=>$static('Incomplete agency')])]);
+$t->check(isset($invalidBrand['Product'])&&!isset($invalidBrand['Product']['brand']),'Invalid brand target omitted');
+$nestedBrand=$product;$nestedBrand['fields']['brand']=$object(['name'=>$static('Visit Meteora'),'logo'=>$static('10')]);
+$t->same(['@type'=>'Brand','name'=>'Visit Meteora','logo'=>'https://example.test/image.jpg'],$familyGraph([$nestedBrand,$org])['Product']['brand']??null,'Existing nested Brand unchanged');
+$nestedBrand['fields']['brand']=$object(['logo'=>$static('10')]);
+$t->check(!isset($familyGraph([$nestedBrand,$org])['Product']['brand']),'Incomplete nested Brand remains omitted');
 $hotel=$familyGraph([$mapping('hotel-0001','hotel',$requiredBusiness+['checkinTime'=>$static('15:00'),'checkoutTime'=>$static('11:00'),'petsAllowed'=>$static(false),'starRating'=>$object(['ratingValue'=>$static('5')])])])['Hotel']??[];
 $t->same('15:00:00',$hotel['checkinTime']??null,'Hotel checkinTime');
 $t->same('11:00:00',$hotel['checkoutTime']??null,'Hotel checkoutTime');
@@ -567,5 +604,108 @@ $restricted=$product;$restricted['fields']['name']=$source('site_option','secret
 $rejectTransfer(fn()=>$previewGraph($restricted),'Preview uses restricted-source validation');
 $t->same($previewBefore,$GLOBALS['options'],'Preview attempts do not alter options');
 $t->same($previewLocalBefore,$GLOBALS['local']??[],'Preview attempts do not alter local override metadata');
+
+// v1.3: new schema families use the real configuration, resolver and graph.
+$eventFields=['name'=>$static('Meteora festival'),'startDate'=>$static('2027-05-01T18:00:00+03:00'),'endDate'=>$static('2027-05-02T01:00:00+03:00'),
+    'location'=>$object(['name'=>$static('Venue'),'address'=>$requiredBusiness['address']]),'image'=>$static(['10']),
+    'eventStatus'=>$static('EventRescheduled'),'previousStartDate'=>$static('2027-04-30'),'organizer'=>$reference('org-00001'),
+    'offers'=>$items([['name'=>$static('Free entry'),'price'=>$static(0),'priceCurrency'=>$static('EUR'),'availability'=>$static('InStock'),'validFrom'=>$static('2027-01-01')],['url'=>$static('https://example.test/tickets'),'validFrom'=>$static('2027-02-01')]]),
+    'performer'=>$items([['@type'=>$static('PerformingGroup'),'name'=>$static('The band')],['name'=>$static('Solo artist')]])];
+$eventRecord=$mapping('event-0001','event',$eventFields);
+$eventNode=$familyGraph([$org,$eventRecord])['Event']??[];
+$t->same('2027-05-01T18:00:00+03:00',$eventNode['startDate']??null,'Event preserves start timezone');
+$t->same('2027-05-02T01:00:00+03:00',$eventNode['endDate']??null,'Event overnight end');
+$t->same('2027-04-30',$eventNode['previousStartDate']??null,'Rescheduled event previous date');
+$t->same('https://schema.org/EventRescheduled',$eventNode['eventStatus']??null,'Event status enum');
+$t->same('PostalAddress',$eventNode['location']['address']['@type']??null,'Event nested physical venue');
+$t->same(['@id'=>$orgId],$eventNode['organizer']??null,'Event organizer reference');
+$t->same('0.00',$eventNode['offers'][0]['price']??null,'Free event price zero retained');
+$t->same('https://schema.org/InStock',$eventNode['offers'][0]['availability']??null,'Ticket availability enum');
+$t->same('2027-02-01',$eventNode['offers'][1]['validFrom']??null,'Future ticket sale without known price');
+$t->check(!isset($eventNode['offers'][1]['price']),'Future ticket price not invented');
+$t->same(['PerformingGroup','Person'],array_column($eventNode['performer']??[],'@type'),'Event performer types');
+$badEvent=$eventRecord;unset($badEvent['fields']['location']);$t->check(!isset($familyGraph([$badEvent])['Event']),'Event missing venue suppressed');
+$badEvent=$eventRecord;$badEvent['fields']['endDate']=$static('2027-01-01');$t->check(!isset($familyGraph([$badEvent])['Event']),'Event end before start suppressed');
+$scheduled=$eventRecord;$scheduled['fields']['eventStatus']=$static('EventScheduled');$t->check(!isset($familyGraph([$scheduled])['Event']['previousStartDate']),'Previous date only emitted for rescheduling');
+$badTicket=$eventRecord;$badTicket['fields']['offers']=$object(['price'=>$static(-1),'priceCurrency'=>$static('EUR')]);$t->check(!isset($familyGraph([$badTicket])['Event']['offers']),'Invalid ticket omitted without losing event');
+
+$videoFields=['name'=>$static('Tour film'),'thumbnailUrl'=>$static(['10']),'uploadDate'=>$static('2026-11-30T10:00:00+02:00'),'description'=>$static('Film about Meteora'),
+    'embedUrl'=>$static('https://example.test/embed/1'),'contentUrl'=>$static('https://example.test/movie.mp4'),'creator'=>$reference('org-00001'),'duration'=>$static('PT1M30S'),
+    'expires'=>$static('2028-01-01'),'regionsAllowed'=>$static(['GR','us']),'interactionStatistic'=>$items([['interactionType'=>$static('WatchAction'),'userInteractionCount'=>$static(0)],['interactionType'=>$static('https://schema.org/LikeAction'),'userInteractionCount'=>$static(50)]]),
+    'publication'=>$object(['isLiveBroadcast'=>$static(true),'startDate'=>$static('2026-11-30T09:00:00+02:00'),'endDate'=>$static('2026-11-30T10:00:00+02:00')]),
+    'hasPart'=>$items([['name'=>$static('Intro'),'startOffset'=>$static(0),'endOffset'=>$static(15),'url'=>$static('https://example.test/watch?t=0')],['name'=>$static('Repeat'),'startOffset'=>$static(0),'url'=>$static('https://example.test/watch?t=0')],['name'=>$static('Tour'),'startOffset'=>$static(15),'url'=>$static('https://example.test/watch?t=15')]])];
+$videoRecord=$mapping('video-0001','video_object',$videoFields);
+$videoNode=$familyGraph([$org,$videoRecord])['VideoObject']??[];
+$t->same(['https://example.test/image.jpg'],$videoNode['thumbnailUrl']??null,'Video thumbnail uses media ID');
+$t->same('2026-11-30T10:00:00+02:00',$videoNode['uploadDate']??null,'Video upload timestamp');
+$t->same(['@id'=>$orgId],$videoNode['creator']??null,'Video creator reference');
+$t->same('PT1M30S',$videoNode['duration']??null,'ISO duration retained');
+$t->same(['GR','US'],$videoNode['regionsAllowed']??null,'Video country code list');
+$t->same(['@type'=>'WatchAction'],$videoNode['interactionStatistic'][0]['interactionType']??null,'Video action is nested Action');
+$t->same(0,$videoNode['interactionStatistic'][0]['userInteractionCount']??null,'Zero views retained');
+$t->same(['@type'=>'LikeAction'],$videoNode['interactionStatistic'][1]['interactionType']??null,'Full action URL normalized');
+$t->same(true,$videoNode['publication']['isLiveBroadcast']??null,'Live broadcast boolean');
+$t->same([0.0,15.0],array_column($videoNode['hasPart']??[],'startOffset'),'Duplicate chapter offsets omitted');
+$seekVideo=$videoRecord;unset($seekVideo['fields']['hasPart']);$seekVideo['fields']['potentialAction']=$object(['target'=>$static('https://example.test/watch?t={seek_to_second_number}'),'startOffset-input'=>$static('required name=seek_to_second_number')]);
+$t->same('https://example.test/watch?t={seek_to_second_number}',$familyGraph([$seekVideo])['VideoObject']['potentialAction']['target']??null,'Video seek template retains braces');
+$badSeek=$seekVideo;$badSeek['fields']['potentialAction']['children']['target']=$static('javascript:{seek_to_second_number}');$t->check(!isset($familyGraph([$badSeek])['VideoObject']['potentialAction']),'Invalid seek URL omitted');
+$badVideo=$videoRecord;unset($badVideo['fields']['uploadDate']);$t->check(!isset($familyGraph([$badVideo])['VideoObject']),'Video missing required date suppressed');
+$badVideo=$videoRecord;$badVideo['fields']['duration']=$static('tomorrow');$t->check(!isset($familyGraph([$badVideo])['VideoObject']['duration']),'Invalid duration omitted');
+$badVideo=$videoRecord;$badVideo['fields']['ineligibleRegion']=$static(['FR']);$t->check(!isset($familyGraph([$badVideo])['VideoObject']),'Contradictory video region rules rejected');
+
+$rentalFields=['name'=>$static('Villa'),'identifier'=>$static('villa-unique-001'),'image'=>$static(['10','https://example.test/villa.jpg']),'address'=>$requiredBusiness['address'],
+    'latitude'=>$static('39.70001'),'longitude'=>$static('21.60001'),'brand'=>$object(['name'=>$static('Villa brand')]),'additionalType'=>$static('Villa'),
+    'checkinTime'=>$static('15:00'),'checkoutTime'=>$static('11:00'),'knowsLanguage'=>$static(['en','el']),
+    'containsPlace'=>$object(['occupancy'=>$object(['value'=>$static(5)]),'additionalType'=>$static('EntirePlace'),'numberOfBathroomsTotal'=>$static('2.5'),'numberOfBedrooms'=>$static(3),'numberOfRooms'=>$static(4),
+        'bed'=>$items([['numberOfBeds'=>$static(2),'typeOfBed'=>$static('Queen')]]),'floorSize'=>$object(['value'=>$static(80.5),'unitCode'=>$static('MTK')]),
+        'amenityFeature'=>$items([['name'=>$static('wifi'),'value'=>$static(true)],['name'=>$static('pool'),'value'=>$static(false)],['name'=>$static('internetType'),'value'=>$static('Free')],['name'=>$static('licenseNum'),'value'=>$static('GR123')],['name'=>$static('parkingType'),'value'=>$static('invalid')]]),
+        'petsAllowed'=>$static(false),'smokingAllowed'=>$static(false)]),
+    'review'=>$object($reviewFields+['contentReferenceTime'=>$static('2026-10-01')]),'aggregateRating'=>$object(['ratingValue'=>$static(4.8),'ratingCount'=>$static(20)])];
+$rentalRecord=$mapping('rental-001','vacation_rental',$rentalFields);
+$rentalNode=$familyGraph([$rentalRecord])['VacationRental']??[];
+$t->same('villa-unique-001',$rentalNode['identifier']??null,'Rental stable identifier');
+$t->same(39.70001,$rentalNode['latitude']??null,'Rental direct coordinates');
+$t->same(5,$rentalNode['containsPlace']['occupancy']['value']??null,'Rental maximum occupancy');
+$t->same('EntirePlace',$rentalNode['containsPlace']['additionalType']??null,'Rental room enum');
+$t->same(2.5,$rentalNode['containsPlace']['numberOfBathroomsTotal']??null,'Rental fractional bathrooms');
+$t->same('Queen',$rentalNode['containsPlace']['bed'][0]['typeOfBed']??null,'Rental nested bed');
+$t->same(['@type'=>'QuantitativeValue','value'=>80.5,'unitCode'=>'MTK'],$rentalNode['containsPlace']['floorSize']??null,'Rental floor area');
+$t->same([true,false,'Free','GR123'],array_column($rentalNode['containsPlace']['amenityFeature']??[],'value'),'Rental amenities preserve booleans and details, omit invalid');
+$t->same(false,$rentalNode['containsPlace']['petsAllowed']??null,'Rental false policy retained');
+$t->same('2026-10-01',$rentalNode['review']['contentReferenceTime']??null,'Rental review stay date');
+$t->same('15:00:00',$rentalNode['checkinTime']??null,'Rental check-in time');
+$t->same(20,$rentalNode['aggregateRating']['ratingCount']??null,'Rental aggregate rating');
+$badRental=$rentalRecord;$badRental['fields']['containsPlace']['children']['occupancy']['children']['value']=$static(0);$t->check(!isset($familyGraph([$badRental])['VacationRental']),'Rental missing positive occupancy suppressed');
+$badRental=$rentalRecord;$badRental['fields']['latitude']=$static(91);$t->check(!isset($familyGraph([$badRental])['VacationRental']),'Rental invalid coordinates suppressed');
+$geoRental=$rentalRecord;$geoRental['fields']['geo']=$object(['latitude'=>$static(39.70002),'longitude'=>$static(21.60002)]);$geoNode=$familyGraph([$geoRental])['VacationRental']??[];
+$t->same(39.70002,$geoNode['geo']['latitude']??null,'Rental nested geo alternative');$t->check(!isset($geoNode['latitude']),'Rental avoids duplicate coordinate pairs');
+$badRental=$rentalRecord;unset($badRental['fields']['review']['children']['datePublished']);$t->check(!isset($familyGraph([$badRental])['VacationRental']['review']),'Rental review without publication date omitted');
+$t->check(SchemaRegistry::accepts('organization','vacation_rental')&&SchemaRegistry::accepts('lodging_business','vacation_rental'),'VacationRental inherits organization and lodging compatibility');
+
+$destAttraction=$mapping('attraction-new','tourist_attraction',['name'=>$static('Monastery')]);
+$destRecord=$mapping('dest-00001','tourist_destination',['name'=>$static('Meteora'),'touristType'=>$static(['Hikers','Families']),'includesAttraction'=>$reference('attraction-new'),'geo'=>$object(['latitude'=>$static(39.7),'longitude'=>$static(21.6)])]);
+$destNodes=$familyGraph([$destRecord,$destAttraction]);$t->same(['Hikers','Families'],$destNodes['TouristDestination']['touristType']??null,'Destination audience list');
+$t->same(['@id'=>$destNodes['TouristAttraction']['@id']??'missing'],$destNodes['TouristDestination']['includesAttraction']??null,'Destination attraction explicit reference');
+$destRecord['fields']['includesAttraction']=$items([['name'=>$static('A')],['name'=>$static('B')]]);$t->same(['A','B'],array_column($familyGraph([$destRecord])['TouristDestination']['includesAttraction']??[],'name'),'Destination multiple nested attractions');
+$profileFields=['mainEntity'=>$object(['@type'=>$static('Person'),'alternateName'=>$static('Guide handle'),'image'=>$static(['10']),'identifier'=>$static('guide-1'),'sameAs'=>$static(['https://example.test/guide']),
+    'interactionStatistic'=>$object(['interactionType'=>$static('FollowAction'),'userInteractionCount'=>$static(50)]),'agentInteractionStatistic'=>$object(['interactionType'=>$static('WriteAction'),'userInteractionCount'=>$static(4)])]),'dateCreated'=>$static('2026-01-01'),'dateModified'=>$static('2026-11-30')];
+$profileRecord=$mapping('profile-001','profile_page',$profileFields);$profileNode=$familyGraph([$profileRecord])['ProfilePage']??[];
+$t->same('Person',$profileNode['mainEntity']['@type']??null,'Profile nested Person');$t->same('Guide handle',$profileNode['mainEntity']['alternateName']??null,'Profile accepts alternate name only');
+$t->same('2026-01-01',$profileNode['dateCreated']??null,'Profile creation date');
+$t->same(50,$profileNode['mainEntity']['interactionStatistic']['userInteractionCount']??null,'Profile received interactions');
+$t->same(['@type'=>'WriteAction'],$profileNode['mainEntity']['agentInteractionStatistic']['interactionType']??null,'Profile performed interactions');
+$profileRecord['fields']['mainEntity']=$reference('org-00001');$t->same(['@id'=>$orgId],$familyGraph([$profileRecord,$org])['ProfilePage']['mainEntity']??null,'Profile references existing organization');
+$profileRecord['fields']['mainEntity']=$object(['description'=>$static('Missing name')]);$t->check(!isset($familyGraph([$profileRecord])['ProfilePage']),'Unnamed profile omitted');
+foreach (['event','video_object','vacation_rental','tourist_destination','profile_page'] as $slug) {
+    $t->check(isset(SchemaRegistry::selectableLabels()[$slug]),'New root available in editor: '.$slug);
+}
+$allNewBlueprints=[];foreach (SchemaRegistry::adminSelectable() as $class) {$allNewBlueprints[$class::slug()]=$class::blueprint()->toArray();}
+$t->check(strlen(json_encode($allNewBlueprints,JSON_THROW_ON_ERROR))<2000000,'Expanded blueprints serialize without recursion');
+$eventBlueprint=array_column($allNewBlueprints['event']['fields'],null,'key');
+$t->same('datetime',$eventBlueprint['startDate']['type'],'Event date picker type');
+$t->same(5,count($eventBlueprint['eventStatus']['choices']),'Event status static dropdown');
+$t->same('image_list',array_column($allNewBlueprints['video_object']['fields'],null,'key')['thumbnailUrl']['type'],'Video thumbnail media picker');
+$allNew=Config::mappings([$eventRecord,$videoRecord,$rentalRecord,$destRecord,$mapping('profile-001','profile_page',$profileFields)]);
+$t->same($allNew,Config::mappings(json_decode(MappingTransfer::export($allNew),true)['mappings']),'All new mappings transfer without losing definitions');
 
 $t->finish();

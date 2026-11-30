@@ -64,7 +64,8 @@ final class Admin
             );
             MappingRepository::save($mappings);
         } catch (\Throwable $error) { wp_die(esc_html($error->getMessage()), 'Schema configuration not saved', ['back_link' => true, 'response' => 400]); }
-        wp_safe_redirect(self::url(['updated' => $operation === 'delete' ? 'deleted' : 'saved']));
+        // Post/Redirect/Get: both creation and editing return to the saved mapping.
+        wp_safe_redirect(self::url($operation === 'delete' ? ['updated' => 'deleted'] : ['view' => 'edit', 'mapping' => $id, 'updated' => 'saved']));
         exit;
     }
     public static function exportSettings(): void {
@@ -242,7 +243,8 @@ final class Admin
     }
     private static function mappingForm(array $mapping, array $mappings, string $operation): void {
         self::heading(($operation === 'add' ? 'Add' : 'Edit') . ' schema mapping');
-        echo '<p>Only enabled mappings are emitted. Map only values intended for public disclosure.</p>';
+        if ($operation === 'edit' && self::queried('updated') === 'saved') { echo '<div class="notice notice-success is-dismissible"><p>Schema mapping saved.</p></div>'; }
+        echo '<p>Only enabled mappings are emitted. Map only values intended for public disclosure.</p>'; 
         self::openForm($operation, $mapping['id'], $mappings);
         self::editor('single', [$mapping['id'] => $mapping], [], $mappings);
         submit_button('Save schema mapping');

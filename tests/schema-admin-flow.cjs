@@ -8,12 +8,14 @@ const script = fs.readFileSync(path.join(__dirname,'../assets/schema-admin.js'),
 class Element {
     constructor(tag) { this.tag=tag; this.children=[]; this.dataset={}; this.events={}; this.value=''; this.textContent=''; this.className=''; this.attributes={}; }
     setAttribute(name,value){this.attributes[name]=String(value);}
+    removeAttribute(name){delete this.attributes[name];}
+    focus(){this.fire('focus');}
     append(...nodes) {this.children.push(...nodes);}
     replaceChildren(...nodes) {this.children=nodes;}
     addEventListener(name,callback){this.events[name]=callback;}
     dispatchEvent(event){this.events[event.type]?.(event);}
     querySelector(sel){return this.children.find(n=>sel==='.xseo-schema-state'?n.className==='xseo-schema-state':sel==='.xseo-schema-ui'?n.className==='xseo-schema-ui':n.tag==='input');}
-    fire(type,value){if(value!==undefined)this.value=value;this.dispatchEvent({type});}
+    fire(type,value){if(value!==undefined)this.value=value;this.dispatchEvent({type,preventDefault(){}});}
 }
 const field=(key,type='text',children=[])=>({key,label:key,type,children,google:'recommended'});
 const schemas={
@@ -28,7 +30,7 @@ function mount(state, media, browser={}){
     const root=new Element('div'), hidden=new Element('input'), config=new Element('script'), ui=new Element('div');
     config.className='xseo-schema-state';config.textContent=JSON.stringify({...common,...state});ui.className='xseo-schema-ui';root.append(hidden,config,ui);hidden.value=JSON.stringify(state.mode==='local'?state.local:state.mappings);
     const document={createElement:tag=>new Element(tag),querySelectorAll:()=>[root],readyState:'complete',documentElement:new Element('html')};
-    vm.runInNewContext(script,{document,window:{crypto:webcrypto,wp:media?{media}:undefined,...browser},URLSearchParams,MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type;}}});
+    vm.runInNewContext(script,{document,window:{crypto:webcrypto,setTimeout,clearTimeout,wp:media?{media}:undefined,...browser},URLSearchParams,MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type;}}});
     const flat=node=>[node,...node.children.flatMap(flat)];
     return {ui,hidden,all:()=>flat(ui),json:()=>JSON.parse(hidden.value)};
 }
@@ -211,6 +213,46 @@ assert.equal(articleApp.json()[legacyBlog.id].fields.author.items[0]['@type'].so
 click(articleApp,'Add item');assert.equal(articleApp.json()[legacyBlog.id].fields.author.items.length,2);
 console.log('PASS: Multi-day enum mapping, dynamic day source, single/list mode, legacy authors, subtype references and mixed authors.');
 
+// Native temporal controls are selected by blueprint type, including nested/local fields.
+const temporalFields=[field('foundingDate','date'),field('datePublished','datetime'),field('dateModified','datetime'),field('badDate','date'),{...field('openingHoursSpecification','object',[field('validFrom','date'),field('opens','time')]),schema:'opening_hours_specification'}];
+const temporalSchemas={...schemas,organization:{label:'Organization',fields:temporalFields}};
+const dated={...org,fields:{foundingDate:staticField('20200229'),datePublished:staticField('2026-11-10 08:30:45+02:00'),dateModified:staticField('2026-11-11'),badDate:staticField('2026-02-31'),openingHoursSpecification:{mode:'object',children:{validFrom:staticField('2026-12-01'),opens:staticField('6:30 pm')}}}};
+const temporalState={mode:'single',schemas:temporalSchemas,mappings:{[org.id]:dated},central:{},local:{}};
+const datedApp=mount(temporalState);
+assert.deepEqual(datedApp.json()[org.id],dated,'Rendering preserves legacy temporal representations exactly');
+for (const key of ['foundingDate','datePublished','dateModified','badDate','openingHoursSpecification','validFrom','opens']) disclosure(datedApp,key).fire('click');
+const dates=()=>datedApp.all().filter(n=>n.tag==='input'&&n.type==='date');
+const times=()=>datedApp.all().filter(n=>n.tag==='input'&&n.type==='time');
+assert.deepEqual(dates().map(n=>n.value),['2020-02-29','2026-11-10','2026-11-11','','2026-12-01']);
+assert.deepEqual(times().map(n=>n.value),['08:30:45','','18:30']);
+assert.equal(control(datedApp,'UTC offset (optional)').value,'+02:00');
+assert.equal(control(datedApp,'UTC offset (optional)',1).disabled,true);
+assert(datedApp.all().some(n=>!n.hidden&&n.textContent.includes('Saved value cannot be displayed in the picker: 2026-02-31')));
+assert.deepEqual(datedApp.json()[org.id],dated,'Expanding dates does not save or normalize them');
+dates()[0].fire('input','2024-02-29');assert.equal(datedApp.json()[org.id].fields.foundingDate.source.value,'2024-02-29');
+assert.equal(propertyRows(datedApp)[0].children[2].textContent,'2024-02-29');
+dates()[1].fire('input','2026-11-12');assert.equal(datedApp.json()[org.id].fields.datePublished.source.value,'2026-11-12T08:30:45+02:00');
+times()[0].fire('input','09:15:00');assert.equal(datedApp.json()[org.id].fields.datePublished.source.value,'2026-11-12T09:15:00+02:00');
+control(datedApp,'UTC offset (optional)').fire('input','Z');assert.equal(datedApp.json()[org.id].fields.datePublished.source.value,'2026-11-12T09:15:00Z');
+times()[0].fire('input','');assert.equal(datedApp.json()[org.id].fields.datePublished.source.value,'2026-11-12');
+assert.equal(control(datedApp,'UTC offset (optional)').disabled,true);
+times()[1].fire('input','07:30');assert.equal(datedApp.json()[org.id].fields.dateModified.source.value,'2026-11-11T07:30');
+assert.equal(control(datedApp,'UTC offset (optional)',1).disabled,false);
+click(datedApp,'Clear value',3);assert.equal(datedApp.json()[org.id].fields.badDate.source.value,'');
+dates()[4].fire('input','2026-12-02');times()[2].fire('input','00:30');
+assert.equal(datedApp.json()[org.id].fields.openingHoursSpecification.children.validFrom.source.value,'2026-12-02');
+assert.equal(datedApp.json()[org.id].fields.openingHoursSpecification.children.opens.source.value,'00:30');
+control(datedApp,'Source',0).fire('change','acf_field');control(datedApp,'Field').fire('input','business_founded');
+assert.deepEqual(datedApp.json()[org.id].fields.foundingDate.source,{type:'acf_field',field:'business_founded'});
+assert.equal(dates().length,4,'Dynamic date source uses the ordinary field selector');
+control(datedApp,'Source',0).fire('change','static');assert.equal(dates()[0].value,'');
+assert.equal(dates()[0].type,'date');
+const localDates=mount({...temporalState,mode:'local',central:{[org.id]:dated}});
+control(localDates,'For this content').fire('change','replace');disclosure(localDates,'foundingDate').fire('click');
+control(localDates,'Value').fire('input','2001-01-01');assert.equal(localDates.json()[org.id].mapping.fields.foundingDate.source.value,'2001-01-01');
+assert(localDates.all().filter(n=>n.textContent==='Clear value'&&n.tag==='button').every(n=>n.type==='button'));
+console.log('PASS: Native date/time pickers, legacy value preservation, date-only and explicit offsets, clearing, nested and local fields, and unchanged dynamic sources.');
+
 // Preview requests are explicitly initiated and never submit the mapping form.
 async function previewChecks() {
     const requests=[];const copied=[];
@@ -233,11 +275,20 @@ async function previewChecks() {
     click(preview,'Map field');control(preview,'Value').fire('input','Unsaved example');
     assert.equal(requests.length,0,'Editing does not automatically preview');
     const before=preview.hidden.value;
-    control(preview,'Search saved content').fire('input','Tour');click(preview,'Find samples');await tick();
+    const sample=control(preview,'Sample content');
+    assert.equal(sample.attributes.role,'combobox');
+    sample.fire('input','To');sample.fire('input','Tour');
+    await new Promise(resolve=>setTimeout(resolve,300));await tick();
+    assert.equal(requests.length,1,'Rapid search input debounced');
     assert.equal(requests[0].params.query,'Tour');assert.equal(requests[0].params.task,'search');
-    assert.equal(control(preview,'Sample content').value,'11');
+    const options=preview.all().filter(n=>n.attributes.role==='option');assert.equal(options.length,1);
+    assert.equal(sample.attributes['aria-expanded'],'true');
+    sample.dispatchEvent({type:'keydown',key:'ArrowDown',preventDefault(){}});
+    assert.equal(options[0].attributes['aria-selected'],'true');
+    sample.dispatchEvent({type:'keydown',key:'Enter',preventDefault(){}});
+    assert.equal(sample.value,'Public tour #11');assert.equal(sample.attributes['aria-expanded'],'false');
     click(preview,'Generate Preview');await tick();
-    assert.equal(requests[1].params.action,'xseo_schema_preview');assert.equal(requests[1].params.nonce,'nonce');
+    assert.equal(requests[1].params.action,'xseo_schema_preview');assert.equal(requests[1].params.nonce,'nonce');assert.equal(requests[1].params.sample,'11');
     assert.equal(requests[1].options.method,'POST');assert.equal(requests[1].options.cache,'no-store');
     assert.equal(JSON.parse(requests[1].params.payload)[org.id].fields.name.source.value,'Unsaved example');
     const code=preview.all().find(n=>n.className==='xseo-schema-preview-code');
@@ -250,7 +301,13 @@ async function previewChecks() {
     control(preview,'Value').fire('input','Changed after request');delayed();await tick();
     assert.equal(code.value,'','Late response cannot restore stale output after edits');
     assert.equal(requests.length,3,'No request on further mapping edits');
-    assert(preview.all().filter(n=>n.tag==='button'&&['Find samples','Generate Preview','Copy JSON-LD'].includes(n.textContent)).every(n=>n.type==='button'),'Preview actions cannot submit save form');
+    click(preview,'Clear selection');assert.equal(sample.value,'');
+    click(preview,'Generate Preview');await tick();assert.equal(requests.length,3,'Unselected text cannot generate a preview');
+    sample.fire('input','Tour again');await new Promise(resolve=>setTimeout(resolve,300));await tick();
+    preview.all().find(n=>n.attributes.role==='option').fire('click');assert.equal(sample.value,'Public tour #11','Pointer selection');
+    control(preview,'Sample type').fire('change','term');assert.equal(sample.value,'','Changing sample kind clears selection');
+    assert(preview.all().filter(n=>n.tag==='button'&&['Clear selection','Generate Preview','Copy JSON-LD'].includes(n.textContent)).every(n=>n.type==='button'),'Preview actions cannot submit save form');
+    assert.equal(preview.all().filter(n=>n.textContent==='Find samples').length,0,'No separate Find samples button');
     console.log('PASS: Explicit stateless preview search and generation, unsaved payload, graph switch, copy, stale-response handling and no form submission.');
 }
 previewChecks().catch(error=>{console.error(error);process.exitCode=1;});

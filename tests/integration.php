@@ -547,7 +547,7 @@ $t->check(!str_contains($schema_transfer_html,'xseo-schema-state'),'Transfer scr
 $t->same($schema_central,$schema_repo::all(),'Transfer screen has no write side effects');
 
 // Real admin-post HTTP endpoints: create disposable authenticated sessions using core cookie APIs.
-function xseo_transfer_session(int $userId): array {
+function xseo_transfer_session(int $userId, array $nonceActions = []): array {
     $previousUser = get_current_user_id();
     $previousCookies = $_COOKIE;
     try {
@@ -558,7 +558,7 @@ function xseo_transfer_session(int $userId): array {
         $loggedIn = wp_generate_auth_cookie($userId,$expiry,'logged_in',$token);
         $_COOKIE[LOGGED_IN_COOKIE] = $loggedIn;
         return ['cookie'=>AUTH_COOKIE.'='.rawurlencode($auth).'; '.LOGGED_IN_COOKIE.'='.rawurlencode($loggedIn),
-            'export'=>wp_create_nonce('xseo_schema_export'),'import'=>wp_create_nonce('xseo_schema_import'),'preview'=>wp_create_nonce('xseo_schema_preview')];
+            'export'=>wp_create_nonce('xseo_schema_export'),'import'=>wp_create_nonce('xseo_schema_import'),'preview'=>wp_create_nonce('xseo_schema_preview'),'nonces'=>array_combine($nonceActions,array_map('wp_create_nonce',$nonceActions))];
     } finally {
         $_COOKIE = $previousCookies;
         wp_set_current_user($previousUser);
@@ -667,6 +667,33 @@ $schema_repo::save($schema_repo::revise($schema_repo::all(),$schema_repo::revisi
 $t->same($schema_temp,$schema_repo::all()['product-http'],'Single mapping edit persists in WordPress');
 $t->same($schema_central['org-http1'],$schema_repo::all()['org-http1'],'Single edit preserves related mapping');
 $schema_repo::save($schema_central);
+// Actual admin-post saves use Post/Redirect/Get and keep the current mapping open.
+$save_actions=['xseo_schema_settings_add_save-new01','xseo_schema_settings_edit_save-new01','xseo_schema_settings_delete_save-new01'];
+$save_session=xseo_transfer_session((int)$admin->ID,$save_actions);
+$save_new=$schema_mapping('save-new01','event',['name'=>$schema_static('Unsaved event')]);$save_new['enabled']=false;
+$save_fixture=$schema_central;
+foreach (['add','edit','delete'] as $operation) {
+    if ($operation==='edit') {$save_new['name']='Edited event';}
+    $save_resp=xseo_transfer_request($save_session,['action'=>'xseo_save_schemas','_wpnonce'=>$save_session['nonces']['xseo_schema_settings_'.$operation.'_save-new01'],
+        'xseo_schema_operation'=>$operation,'xseo_schema_id'=>'save-new01','xseo_schema_revision'=>$schema_repo::revision($save_fixture),'xseo_schema_payload'=>wp_json_encode([$save_new])]);
+    $t->same(302,wp_remote_retrieve_response_code($save_resp),'HTTP '.$operation.' redirects after save');
+    parse_str((string)parse_url((string)wp_remote_retrieve_header($save_resp,'location'),PHP_URL_QUERY),$save_query);
+    $t->same('xenios-seo-schema',$save_query['page']??null,'HTTP '.$operation.' stays within schema settings');
+    if ($operation==='delete') {
+        $t->same('deleted',$save_query['updated']??null,'Delete shows list confirmation');
+        $t->check(!isset($save_query['view'],$save_query['mapping']),'Delete returns to list');unset($save_fixture['save-new01']);
+    } else {
+        $t->same('edit',$save_query['view']??null,'HTTP '.$operation.' opens edit screen');
+        $t->same('save-new01',$save_query['mapping']??null,'HTTP '.$operation.' retains mapping ID');
+        $t->same('saved',$save_query['updated']??null,'HTTP '.$operation.' shows saved status');
+        $save_fixture['save-new01']=$schema_config::mappings([$save_new])['save-new01'];
+    }
+    wp_cache_delete($schema_repo::OPTION,'options');$t->same($save_fixture,$schema_repo::all(),'HTTP '.$operation.' preserves unrelated mappings');
+    if ($operation!=='delete') {
+        $_GET=$save_query;ob_start();$schema_admin::settings();$save_html=ob_get_clean();$_GET=$schema_get_before;
+        $t->check(str_contains($save_html,'Schema mapping saved.')&&str_contains($save_html,'Edit schema mapping'),'Saved edit screen has success notice and fresh editor');
+    }
+}
 $schema_org_id = home_url('/') . '#xseo-org-http1';
 $schema_product_id = $schema_fixture_url . '#xseo-product-http';
 $schema_trip_id = $schema_fixture_url . '#xseo-trip-http1';
@@ -801,6 +828,40 @@ $family_nodes = array_column(schema_http_nodes($schema_fixture_url),null,'@type'
 $t->check(!isset($family_nodes['Restaurant'])&&!isset($family_nodes['Review']),'HTTP incomplete business and dependent Review suppressed');
 $t->check(isset($family_nodes['Article'])&&!isset($family_nodes['Article']['publisher']),'HTTP invalid optional publisher reference omitted');
 
+// Product brand and Offer seller can point at the same valid TravelAgency.
+$brand_agency=$schema_mapping('brand-agency1','travel_agency',['name'=>$schema_static('Visit Meteora'),'address'=>$business_address]);
+$brand_product=$schema_product;
+$brand_product['fields']['brand']=$schema_ref('brand-agency1');
+$brand_product['fields']['offers']['children']['seller']=$schema_ref('brand-agency1');
+$brand_config=$schema_config::mappings([$brand_product,$brand_agency]);
+$schema_repo::save($brand_config);
+$brand_nodes=array_column(schema_http_nodes($schema_fixture_url),null,'@type');
+$brand_reference=['@id'=>home_url('/').'#xseo-brand-agency1'];
+$t->same($brand_reference,$brand_nodes['Product']['brand']??null,'HTTP Product brand references TravelAgency');
+$t->same($brand_reference,$brand_nodes['Product']['offers']['seller']??null,'HTTP brand and seller share TravelAgency ID');
+$t->same($brand_reference['@id'],$brand_nodes['TravelAgency']['@id']??null,'HTTP referenced TravelAgency remains independent');
+$brand_config['brand-agency1']['enabled']=false;
+$schema_repo::save($brand_config);
+$brand_nodes=array_column(schema_http_nodes($schema_fixture_url),null,'@type');
+$t->check(isset($brand_nodes['Product'])&&!isset($brand_nodes['Product']['brand'])&&!isset($brand_nodes['TravelAgency']),'HTTP disabled brand does not leave dangling reference');
+
+// Additional schema families through real WordPress HTTP rendering.
+$new_event=$schema_mapping('new-event01','event',['name'=>$schema_static('Festival'),'startDate'=>$schema_static('2027-05-01T18:00:00+03:00'),'location'=>$schema_object(['name'=>$schema_static('Venue'),'address'=>$business_address]),'offers'=>$schema_object(['price'=>$schema_static(0),'priceCurrency'=>$schema_static('EUR'),'availability'=>$schema_static('InStock')])]);
+$new_video=$schema_mapping('new-video01','video_object',['name'=>$schema_static('Film'),'thumbnailUrl'=>$schema_static([(string)$featured]),'uploadDate'=>$schema_static('2026-11-30T10:00:00+02:00'),'hasPart'=>$schema_object(['name'=>$schema_static('Intro'),'startOffset'=>$schema_static(0),'url'=>$schema_static('https://example.test/watch?t=0')])]);
+$new_rental=$schema_mapping('new-rental1','vacation_rental',['name'=>$schema_static('Villa'),'identifier'=>$schema_static('villa-1'),'image'=>$schema_static([(string)$featured]),'geo'=>$schema_object(['latitude'=>$schema_static(39.70001),'longitude'=>$schema_static(21.60001)]),'containsPlace'=>$schema_object(['occupancy'=>$schema_object(['value'=>$schema_static(5)]),'amenityFeature'=>$schema_object(['name'=>$schema_static('pool'),'value'=>$schema_static(false)])])]);
+$new_destination=$schema_mapping('new-dest001','tourist_destination',['name'=>$schema_static('Meteora'),'includesAttraction'=>$schema_ref('new-attr001')]);
+$new_attraction=$schema_mapping('new-attr001','tourist_attraction',['name'=>$schema_static('Monastery')]);
+$new_profile=$schema_mapping('new-profile1','profile_page',['mainEntity'=>$schema_ref('org-http1'),'dateCreated'=>$schema_static('2026-01-01')]);
+$new_config=$schema_config::mappings([$schema_org,$new_event,$new_video,$new_rental,$new_destination,$new_attraction,$new_profile]);$schema_repo::save($new_config);
+$new_nodes=array_column(schema_http_nodes($schema_fixture_url),null,'@type');
+foreach (['Event','VideoObject','VacationRental','TouristDestination','ProfilePage'] as $new_type) {$t->check(isset($new_nodes[$new_type]),'HTTP emits '.$new_type);}
+$t->same('0.00',$new_nodes['Event']['offers']['price']??null,'HTTP event free ticket price');
+$t->same(wp_get_attachment_image_url($featured,'full'),$new_nodes['VideoObject']['thumbnailUrl'][0]??null,'HTTP video native image source');
+$t->same(0,$new_nodes['VideoObject']['hasPart']['startOffset']??null,'HTTP clip start zero');
+$t->same(false,$new_nodes['VacationRental']['containsPlace']['amenityFeature']['value']??null,'HTTP rental false amenity retained');
+$t->same(5,$new_nodes['VacationRental']['containsPlace']['occupancy']['value']??null,'HTTP rental occupancy');
+$t->same(['@id'=>$new_nodes['TouristAttraction']['@id']??'missing'],$new_nodes['TouristDestination']['includesAttraction']??null,'HTTP destination explicit attraction reference');
+$t->same(['@id'=>$new_nodes['Organization']['@id']??'missing'],$new_nodes['ProfilePage']['mainEntity']??null,'HTTP profile explicit organization reference');
 $schema_repo::save($schema_central);
 // Native metabox uses the same data-driven editor for Classic and Gutenberg.
 ob_start(); $schema_admin::postEditor(get_post($schema_fixture_id)); $schema_ui = ob_get_clean();

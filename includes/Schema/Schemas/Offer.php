@@ -81,6 +81,7 @@ final class Offer extends Schema
 					schemaorg: Importance::Optional,
 					placement: FieldPlacement::Primary
 				),
+				new SchemaField('validFrom', 'Valid from', FieldValueType::DateTime, Importance::Recommended, Importance::Optional),
 				new SchemaField(
 					key: 'seller',
 					label: __('Seller', 'xenios-seo'),
@@ -126,6 +127,8 @@ final class Offer extends Schema
 		if ($availability !== null) {
 			$node['availability'] = $availability;
 		}
+        $validFrom = \XeniosSEO\Schema\ValueObjects\SchemaDateTime::fromMixed($data['validFrom'] ?? null);
+        if ($validFrom !== null) { $node['validFrom'] = $validFrom->value(); }
 		$url = $this->cleanText($data['url'] ?? '');
 		if ($url !== '') {
 			$node['url'] = $url;

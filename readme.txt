@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.2.2
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,6 +35,17 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.3.0 =
+* Save mappings on their own edit screen.
+* Search-select saved public content for stateless JSON-LD preview.
+* Add Event, VideoObject, VacationRental, TouristDestination and ProfilePage schemas and reusable nested definitions.
+
+= 1.2.4 =
+* Allow Product brand references to Organization and its subtypes, while retaining nested Brand objects.
+
+= 1.2.3 =
+* Use native date and time controls for static schema values, including optional time and timezone offset for date/time properties. Existing mappings and dynamic sources are unchanged.
 
 = 1.2.2 =
 * Add on-demand, stateless JSON-LD preview in the central mapping editor, with saved public content selection, unsaved field changes, effective graph, validation messages and copy.
