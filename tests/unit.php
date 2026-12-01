@@ -105,12 +105,14 @@ class DescriptionTest extends Frontend { public static function description() { 
 function head_html() { ob_start(); Frontend::render_head_meta(); return ob_get_clean(); }
 
 Meta::register();
-$t->same([Meta::KEY_TITLE, Meta::KEY_DESCRIPTION, Meta::KEY_CANONICAL, Meta::KEY_NOINDEX], array_keys($GLOBALS['registered']), 'Only four SEO meta fields registered');
+$t->same([Meta::KEY_TITLE, Meta::KEY_DESCRIPTION, Meta::KEY_CANONICAL, Meta::KEY_NOINDEX, Meta::KEY_SITEMAP_EXCLUDE], array_keys($GLOBALS['registered']), 'Only five SEO/sitemap meta fields registered');
 $t->same([], $GLOBALS['calls'], 'Meta registration has no option reads or writes');
 $t->same(true, $GLOBALS['registered'][Meta::KEY_TITLE]['show_in_rest'], 'Title available to REST editor');
 $t->same('', $GLOBALS['registered'][Meta::KEY_CANONICAL]['default'], 'Canonical defaults to empty');
 $t->same(false, $GLOBALS['registered'][Meta::KEY_NOINDEX]['default'], 'Noindex defaults to false');
 $t->same('boolean', $GLOBALS['registered'][Meta::KEY_NOINDEX]['type'], 'REST noindex is boolean');
+$t->same(false, $GLOBALS['registered'][Meta::KEY_SITEMAP_EXCLUDE]['default'], 'Sitemap exclusion defaults to false');
+$t->same('boolean', $GLOBALS['registered'][Meta::KEY_SITEMAP_EXCLUDE]['type'], 'REST sitemap exclusion is boolean');
 Meta::prepare_settings();
 $t->same(8, $GLOBALS['options'][Meta::OPTION_THUMBNAIL], 'Existing fallback image preserved');
 $t->check(!isset($GLOBALS['options']['xseo_default_description']), 'Obsolete description option removed');
@@ -205,7 +207,7 @@ $t->same($robots, Frontend::filter_robots($robots), 'Non-singular robots unaffec
 Meta::register_taxonomies();
 $t->same(['category', 'post_tag', 'destination'], array_keys($GLOBALS['registered_terms']), 'Register metadata only for publicly viewable taxonomies');
 foreach ($GLOBALS['registered_terms'] as $tax => $fields) {
-    $t->same(array_keys($GLOBALS['registered']), array_keys($fields), 'Four SEO keys registered for ' . $tax);
+    $t->same(array_keys($GLOBALS['registered']), array_keys($fields), 'Five SEO/sitemap keys registered for ' . $tax);
 }
 $t->same(false, $GLOBALS['registered_terms']['category'][Meta::KEY_TITLE]['show_in_rest'], 'Native term editor does not require REST metadata');
 $t->same(true, Meta::auth_edit_term(false, Meta::KEY_TITLE, 1, 42, '', []), 'Term editor authorized');
@@ -419,7 +421,7 @@ class WP_REST_Response {
     public function get_data() { return $this->data; }
     public function set_data($data) { $this->data=$data; }
 }
-$restMeta=[Meta::KEY_TITLE=>'title',Meta::KEY_DESCRIPTION=>'private',Meta::KEY_CANONICAL=>'https://example.test/',Meta::KEY_NOINDEX=>true,'another_plugin'=>'keep'];
+$restMeta=[Meta::KEY_TITLE=>'title',Meta::KEY_DESCRIPTION=>'private',Meta::KEY_CANONICAL=>'https://example.test/',Meta::KEY_NOINDEX=>true,Meta::KEY_SITEMAP_EXCLUDE=>true,'another_plugin'=>'keep'];
 $restRequest=new class { public string $context='view'; public function get_param($key) { return $this->context; } };
 $restFilter=fn($post)=>Meta::filter_rest_metadata(new WP_REST_Response(['meta'=>$restMeta,'title'=>'keep']),$post,$restRequest)->get_data();
 $t->same($restMeta,$restFilter(get_post(1))['meta'],'Public REST metadata remains available');

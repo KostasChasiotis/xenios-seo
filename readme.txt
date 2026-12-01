@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.4.0
+Stable tag: 1.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -11,13 +11,16 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 == Description ==
 
 * Unified Xenios SEO metabox in Classic Editor and Gutenberg, and a matching native term editor, with SEO and administrator-only Schema tabs.
-* Preview Google, Meta and X/Twitter cards locally as metadata changes; saved body/permalink fallbacks refresh on save.
+* Preview Google, Meta and X/Twitter cards above the post metadata fields as values change; saved body/permalink fallbacks refresh on save.
 * Empty titles use the post title and site name; empty descriptions use the stored excerpt or content when available.
 * Featured images supply Open Graph and Twitter images, with an optional Media Library fallback in Xenios SEO > SEO Settings.
 * Open Graph and Twitter metadata is emitted for public singular content, including a static homepage. Optional canonical URL overrides and noindex use the core WordPress canonical and robots filters without duplicate output or redirects.
 * Edit title, description, canonical and noindex for existing categories, tags and public, viewable custom taxonomy terms in their native edit screens. Term archives use the global social image and self-canonical pagination.
 * The posts index uses the assigned posts page's existing SEO fields and featured image, or site name, tagline and global social image for the latest-posts homepage. Both use pagination-aware canonicals and titles.
 * Configurable Schema.org graphs: global and conditional mappings, independent instances, nested fields, references, ACF repeaters and local post/term overrides. No automatic schema until a mapping is enabled.
+* Import compatible Yoast and Rank Math SEO metadata from the dedicated Import / Export submenu, with dry run, additive batches and conflict reporting.
+* Opt-in crawl cleanup for discovery links, feed endpoints, emoji resources and virtual robots.txt; no REST API disabling or URL parameter cleanup.
+* Native XML sitemap management: select public post types, taxonomies and authors, filter post types by taxonomy terms and exclude individual content. Excludes noindex, protected and off-canonical entries before pagination. No crawling or generated XML files.
 * Import/export central schema mappings as versioned JSON. New mappings are disabled and existing mappings are not overwritten.
 * Known conflicting SEO plugins take precedence; the standalone Xenios Schema plugin suppresses Xenios SEO structured data while active.
 
@@ -36,6 +39,20 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.6.0 =
+* Extend native WordPress sitemaps with configurable providers, direct taxonomy membership rules, and individual post/term exclusion controls.
+* Apply eligibility filters before native pagination; include valid post modification dates and optional legacy sitemap index redirect.
+* Add a non-autoloaded sitemap option and sparse per-content exclusion metadata. No new tables, cron jobs, persistent plugin caches or frontend assets.
+
+= 1.5.1 =
+* Restrict Yoast and Rank Math import to titles, descriptions, explicit canonical URLs and noindex; silently ignore unrelated fields and leave global settings and native slugs untouched.
+* Simplify migration reports while retaining dry runs, batch processing and conflict protection.
+
+= 1.5.0 =
+* Move post previews above title and description fields.
+* Add a dedicated Import / Export page with Yoast and Rank Math post/term metadata migration and existing schema transfer.
+* Add opt-in crawl cleanup controls. All are disabled by default; no REST API disabling, query rewriting, source data removal or custom tables.
 
 = 1.4.0 =
 * Top-level Xenios SEO admin menu with SEO Settings and Schema Settings and a transparent recolorable SVG.

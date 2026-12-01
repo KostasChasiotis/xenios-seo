@@ -80,7 +80,7 @@ class Admin
 
     public static function register_settings()
     {
-        // Keep only the site-wide fallback image (optional)
+        // Site-wide fallback image (optional)
         register_setting('xseo', 'xseo_default_thumbnail_id', [
             'type' => 'integer',
             'sanitize_callback' => [Meta::class, 'sanitize_thumbnail']
@@ -97,6 +97,11 @@ class Admin
             'xseo',
             'xseo_main'
         );
+        register_setting('xseo', Crawl::OPTION, ['type' => 'array', 'sanitize_callback' => [Crawl::class, 'sanitize']]);
+        add_settings_section('xseo_crawl', __('Crawl Optimization', 'xenios-seo'), static function () {
+            echo '<p>Optional cleanup of unused WordPress features. Enable only what your website does not need.</p>';
+        }, 'xseo');
+        add_settings_field('xseo_crawl_options', __('Cleanup settings', 'xenios-seo'), [Crawl::class, 'renderSettings'], 'xseo', 'xseo_crawl');
     }
 
     /** Settings field: Media Library picker with preview; stores attachment ID */
@@ -264,7 +269,8 @@ class Admin
             get_term_meta($id, Meta::KEY_TITLE, true), get_term_meta($id, Meta::KEY_DESCRIPTION, true),
             Meta::format_title($term->name), get_term_meta($id, Meta::KEY_CANONICAL, true),
             is_wp_error($link) ? '' : $link, Meta::sanitize_noindex(get_term_meta($id, Meta::KEY_NOINDEX, true)),
-            __('Leave empty to use the term archive URL. Paginated archives retain their own canonical URLs.', 'xenios-seo')
+            __('Leave empty to use the term archive URL. Paginated archives retain their own canonical URLs.', 'xenios-seo'),
+            Meta::sanitize_noindex(get_term_meta($id, Meta::KEY_SITEMAP_EXCLUDE, true))
         );
         self::render_preview();
         self::close_editor($term, current_user_can('manage_options'));
@@ -277,13 +283,14 @@ class Admin
         wp_nonce_field('xseo_meta_save', 'xseo_meta_nonce');
         $schema = current_user_can('manage_options');
         self::open_editor('post', (int) $post->ID, $schema, get_permalink($post->ID) ?: '', Frontend::fallback_post_description($post->ID));
+        self::render_preview();
         self::render_fields(
             get_post_meta($post->ID, Meta::KEY_TITLE, true), get_post_meta($post->ID, Meta::KEY_DESCRIPTION, true),
             Meta::default_title($post->ID), get_post_meta($post->ID, Meta::KEY_CANONICAL, true),
             get_permalink($post->ID) ?: '', Meta::sanitize_noindex(get_post_meta($post->ID, Meta::KEY_NOINDEX, true)),
-            __('Leave empty to use the default WordPress canonical URL.', 'xenios-seo')
+            __('Leave empty to use the default WordPress canonical URL.', 'xenios-seo'),
+            Meta::sanitize_noindex(get_post_meta($post->ID, Meta::KEY_SITEMAP_EXCLUDE, true))
         );
-        self::render_preview();
         self::close_editor($post, $schema);
     }
 
@@ -349,7 +356,7 @@ class Admin
     }
 
     /** Shared native inputs for Classic Editor and term editing. */
-    private static function render_fields($title, $desc, $placeholder_title, $canonical, $canonical_placeholder, $noindex, $canonical_help)
+    private static function render_fields($title, $desc, $placeholder_title, $canonical, $canonical_placeholder, $noindex, $canonical_help, $sitemap_exclude)
     {
     ?>
         <div style="margin: 1em 0;">
@@ -382,6 +389,14 @@ class Admin
                 <input type="checkbox" id="xseo_noindex" name="xseo_noindex" value="1" <?php checked($noindex); ?> />
                 <?php echo esc_html__('Noindex (discourage search engines from indexing this page)', 'xenios-seo'); ?>
             </label>
+        </div>
+        <div style="margin: 1em 0;">
+            <input type="hidden" name="xseo_sitemap_exclude" value="0" />
+            <label for="xseo_sitemap_exclude">
+                <input type="checkbox" id="xseo_sitemap_exclude" name="xseo_sitemap_exclude" value="1" <?php checked($sitemap_exclude); ?> />
+                <?php echo esc_html__('Exclude from XML sitemap', 'xenios-seo'); ?>
+            </label>
+            <p class="description"><?php echo esc_html__('Independent of noindex. Exclusion does not change the page URL or indexing directives.', 'xenios-seo'); ?></p>
         </div>
         <button type="button" class="button" id="xseo_clear_fields"><?php echo esc_html__('Clear Custom Fields', 'xenios-seo'); ?></button>
 
@@ -418,7 +433,7 @@ class Admin
 
     private static function save_fields($id, $update, $delete)
     {
-        foreach (['xseo_title' => [Meta::KEY_TITLE, 'sanitize_title'], 'xseo_description' => [Meta::KEY_DESCRIPTION, 'sanitize_description'], 'xseo_canonical' => [Meta::KEY_CANONICAL, 'sanitize_canonical'], 'xseo_noindex' => [Meta::KEY_NOINDEX, 'sanitize_noindex']] as $field => [$key, $sanitizer]) {
+        foreach (['xseo_title' => [Meta::KEY_TITLE, 'sanitize_title'], 'xseo_description' => [Meta::KEY_DESCRIPTION, 'sanitize_description'], 'xseo_canonical' => [Meta::KEY_CANONICAL, 'sanitize_canonical'], 'xseo_noindex' => [Meta::KEY_NOINDEX, 'sanitize_noindex'], 'xseo_sitemap_exclude' => [Meta::KEY_SITEMAP_EXCLUDE, 'sanitize_noindex']] as $field => [$key, $sanitizer]) {
             if (! isset($_POST[$field]) || ! is_string($_POST[$field])) {
                 continue;
             }

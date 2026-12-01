@@ -229,6 +229,7 @@ $t->check(strpos($metabox, 'id="xseo_use_placeholder"') !== false && strpos($met
 $t->check(strpos($metabox, 'id="xseo_canonical"') !== false && strpos($metabox, 'id="xseo_noindex"') !== false, 'Classic UI contains canonical and noindex controls');
 $t->check(strpos($metabox, 'xseo_thumbnail_id') === false, 'No redundant classic image field');
 $t->same(1, substr_count($metabox, 'class="xseo-content-editor"'), 'One native SEO and Schema editor');
+$t->check(strpos($metabox, 'data-xseo-panel="preview:google"') < strpos($metabox, 'id="xseo_title"'), 'Post preview precedes metadata inputs');
 $t->check(str_contains($metabox,'data-xseo-panel="editor:schema"') && str_contains($metabox,'xseo_schema_nonce'), 'Schema controls and nonce are inside unified metabox');
 $t->check(str_contains($metabox,'data-xseo-panel="preview:google"') && str_contains($metabox,'data-xseo-panel="preview:meta"') && str_contains($metabox,'data-xseo-panel="preview:twitter"'), 'All three preview platforms rendered');
 preg_match('~<script type="application/json" class="xseo-content-state">(.*?)</script>~s',$metabox,$snippet_match);
@@ -314,15 +315,15 @@ $t->same('Confidential SEO description',rest_do_request($privacy_request)->get_d
 // Taxonomy metadata: native edit form, permissions, storage and real HTTP archives.
 // CLI does not run Admin::init automatically; register its hooks explicitly here.
 Admin::init();
-$term_keys = [Meta::KEY_TITLE, Meta::KEY_DESCRIPTION, Meta::KEY_CANONICAL, Meta::KEY_NOINDEX];
+$term_keys = [Meta::KEY_TITLE, Meta::KEY_DESCRIPTION, Meta::KEY_CANONICAL, Meta::KEY_NOINDEX, Meta::KEY_SITEMAP_EXCLUDE];
 foreach (['category', 'post_tag'] as $taxonomy_name) {
     $term_registration = get_registered_meta_keys('term', $taxonomy_name);
-    $t->same($term_keys, array_values(array_intersect($term_keys, array_keys($term_registration))), 'All four term keys registered for ' . $taxonomy_name);
+    $t->same($term_keys, array_values(array_intersect($term_keys, array_keys($term_registration))), 'All five term keys registered for ' . $taxonomy_name);
 }
 register_taxonomy('xseo_destination', ['post'], ['public' => true, 'show_ui' => true, 'rewrite' => ['slug' => 'destination']]);
 register_taxonomy('xseo_hidden', ['post'], ['public' => false, 'show_ui' => true]);
 register_taxonomy('xseo_nonqueryable', ['post'], ['public' => true, 'publicly_queryable' => false]);
-$t->same($term_keys, array_values(array_intersect($term_keys, array_keys(get_registered_meta_keys('term', 'xseo_destination')))), 'Late-registered public custom taxonomy has all four SEO fields');
+$t->same($term_keys, array_values(array_intersect($term_keys, array_keys(get_registered_meta_keys('term', 'xseo_destination')))), 'Late-registered public custom taxonomy has all five SEO/sitemap fields');
 $t->check(! isset(get_registered_meta_keys('term', 'xseo_hidden')[Meta::KEY_TITLE]), 'Private taxonomy metadata not registered');
 $t->check(! isset(get_registered_meta_keys('term', 'xseo_nonqueryable')[Meta::KEY_TITLE]), 'Non-queryable taxonomy metadata not registered');
 $category_id = term_fixture('SEO category', 'category', ['description' => 'Category description &amp; details.']);
@@ -588,7 +589,7 @@ $t->check(str_contains($schema_list_html,'xseo-schema-table') && str_contains($s
 $t->check(str_contains($schema_list_html,'product-http') && str_contains($schema_list_html,'org-http1') && str_contains($schema_list_html,'All supported pages'),'Mapping list shows existing mappings and scope');
 $t->check(!str_contains($schema_list_html,'xseo-schema-state'),'List does not initialize any field editor');
 
-$t->check(str_contains($schema_list_html,'Import / Export') && str_contains($schema_list_html,'view=transfer'),'Mapping list links to transfer screen');
+$t->check(str_contains($schema_list_html,'Import / Export') && str_contains($schema_list_html,'page=xenios-seo-transfer'),'Mapping list links to transfer screen');
 $_GET=['view'=>'transfer'];ob_start();$schema_admin::settings();$schema_transfer_html=ob_get_clean();
 $t->check(str_contains($schema_transfer_html,'xseo_export_schemas') && str_contains($schema_transfer_html,'xseo_import_schemas') && str_contains($schema_transfer_html,'multipart/form-data'),'Native transfer forms use download and upload actions');
 $t->check(str_contains($schema_transfer_html,wp_create_nonce('xseo_schema_export')) && str_contains($schema_transfer_html,wp_create_nonce('xseo_schema_import')),'Both transfer forms have operation-specific nonces');
@@ -992,6 +993,264 @@ $t->same([],schema_http_nodes(get_permalink($protected)),'Password-protected con
 // Keep an authored override for uninstall verification; central option is removed, local values survive.
 $schema_repo::saveLocal(get_post($schema_fixture_id),['product-http'=>['action'=>'disable']]);
 
+// Real WordPress migration: inactive-source data, nonces, read-only scan, preservation.
+wp_set_current_user($admin->ID);
+$yoast_fixture=fixture(['post_title'=>'Yoast import fixture']);
+$rank_fixture=fixture(['post_title'=>'Rank import fixture']);
+$yoast_term=term_fixture('Yoast import category','category');
+$rank_term=term_fixture('Rank import category','category');
+$unrelated_fixture=fixture(['post_title'=>'Unrelated metadata fixture','post_name'=>'keep-existing-slug']);
+$unrelated_term=term_fixture('Unrelated metadata category','category');
+$old_slug=get_post_field('post_name',$unrelated_fixture);
+$old_rank_permalink=get_permalink($rank_fixture);
+$old_thumbnail=get_option(Meta::OPTION_THUMBNAIL);
+update_option('wpseo_titles',['separator'=>'sc-dash']);
+update_option('wpseo_taxonomy_meta',['category'=>[$yoast_term=>['wpseo_title'=>'%%term_title%%','wpseo_desc'=>'Imported term description','wpseo_noindex'=>'noindex'],$unrelated_term=>['wpseo_opengraph-image'=>'https://example.test/ignored.png']]]);
+update_option('rank-math-options-titles',['title_separator'=>'-','open_graph_image_id'=>999]);
+update_option('wpseo_social',['og_default_image_id'=>999]);
+update_post_meta($yoast_fixture,'_yoast_wpseo_title','%%title%% %%sep%% %%sitename%%');
+update_post_meta($yoast_fixture,'_yoast_wpseo_metadesc','Source description');
+update_post_meta($yoast_fixture,'_yoast_wpseo_meta-robots-noindex','1');
+update_post_meta($yoast_fixture,Meta::KEY_DESCRIPTION,'Keep my description');
+update_post_meta($rank_fixture,'rank_math_title','%title% %sep% %sitename%');
+update_post_meta($rank_fixture,'rank_math_canonical_url',home_url('/rank-canonical/'));
+update_term_meta($rank_term,'rank_math_description','Rank term description');
+update_term_meta($rank_term,'rank_math_robots',['noindex','nofollow']);
+update_post_meta($rank_fixture,'rank_math_schema_Article',['name'=>'Ignore schema']);
+update_post_meta($rank_fixture,'rank_math_facebook_title','Ignore social');
+update_post_meta($unrelated_fixture,'rank_math_schema_Article',['name'=>'Ignore schema']);
+update_post_meta($unrelated_fixture,'rank_math_facebook_image','https://example.test/ignored.png');
+update_post_meta($unrelated_fixture,'_yoast_wpseo_opengraph-title','Ignore social');
+update_term_meta($unrelated_term,'rank_math_facebook_image','https://example.test/ignored.png');
+$migration_session=xseo_transfer_session((int)$admin->ID,['xseo_migrate']);
+$migration_subscriber=xseo_transfer_session((int)$subscriber,['xseo_migrate']);
+$migration_request=static function(array $session,array $fields):array {
+    $response=wp_remote_post(admin_url('admin-ajax.php'),['headers'=>['Cookie'=>$session['cookie']],
+        'body'=>array_merge(['action'=>'xseo_migrate','nonce'=>$session['nonces']['xseo_migrate'],'source'=>'yoast','mode'=>'scan','kind'=>'post','cursor'=>'0'],$fields),'timeout'=>25,'redirection'=>0]);
+    if(is_wp_error($response))throw new RuntimeException($response->get_error_message());
+    return ['code'=>wp_remote_retrieve_response_code($response),'body'=>json_decode(wp_remote_retrieve_body($response),true)];
+};
+$transfer_page=$menu_get('admin.php?page=xenios-seo-transfer',$migration_session);
+$t->same(200,wp_remote_retrieve_response_code($transfer_page),'Dedicated Import / Export submenu accessible');
+$t->check(str_contains(wp_remote_retrieve_body($transfer_page),'xseo-migration') && str_contains(wp_remote_retrieve_body($transfer_page),'xseo_export_schemas'),'Transfer page contains both metadata and schema import tools');
+$fields=['cursor'=>(string)($yoast_fixture-1)];
+$storage_before=xseo_preview_storage();
+$scan=$migration_request($migration_session,$fields);
+$t->same(200,$scan['code'],'Authorized migration scan succeeds');
+$t->check(!empty($scan['body']['success']) && ($scan['body']['data']['counts']['ready']??0)>=2 && ($scan['body']['data']['counts']['conflict']??0)>=1,'Dry run reports ready and conflicting fields');
+$t->same($storage_before,xseo_preview_storage(),'Migration dry run does not write Xenios storage');
+$t->same(403,$migration_request($migration_subscriber,$fields)['code'],'Subscriber cannot migrate metadata');
+$t->same(403,$migration_request($migration_session,array_merge($fields,['nonce'=>'bad']))['code'],'Migration requires valid nonce');
+$t->same(400,$migration_request($migration_session,['kind'=>'site','mode'=>'apply'])['code'],'Removed site import endpoint rejected');
+$t->same(0,$scan['body']['data']['counts']['review']??null,'Yoast ignores unrelated source metadata');
+$apply=$migration_request($migration_session,array_merge($fields,['mode'=>'apply']));
+$t->check($apply['code']===200 && ($apply['body']['data']['counts']['imported']??0)>=2,'Yoast HTTP batch imports missing fields');
+wp_cache_delete($yoast_fixture,'post_meta');
+$t->same('Yoast import fixture - Xenios Test',get_post_meta($yoast_fixture,Meta::KEY_TITLE,true),'Yoast variables resolve to plain title');
+$t->same('Keep my description',get_post_meta($yoast_fixture,Meta::KEY_DESCRIPTION,true),'Existing Xenios metadata is not overwritten');
+$t->same('Source description',get_post_meta($yoast_fixture,'_yoast_wpseo_metadesc',true),'Source metadata preserved');
+$t->check(Meta::sanitize_noindex(get_post_meta($yoast_fixture,Meta::KEY_NOINDEX,true)),'Yoast noindex imported');
+$repeat=$migration_request($migration_session,array_merge($fields,['mode'=>'apply']));
+$t->same(0,$repeat['body']['data']['counts']['imported']??null,'Repeat batch adds no duplicate rows');
+foreach ([['yoast','term',$yoast_term],['rankmath','post',$rank_fixture],['rankmath','term',$rank_term]] as [$provider,$kind,$id]) {
+    $response=$migration_request($migration_session,['source'=>$provider,'mode'=>'apply','kind'=>$kind,'cursor'=>(string)($id-1)]);
+    $t->check($response['code']===200 && ($response['body']['data']['counts']['imported']??0)>0,"$provider $kind HTTP import succeeds");
+    $t->same(0,$response['body']['data']['counts']['review']??null,"$provider $kind ignores unrelated source data");
+    wp_cache_delete($id,$kind.'_meta');
+}
+$t->same('Yoast import category',get_term_meta($yoast_term,Meta::KEY_TITLE,true),'Yoast taxonomy option imported');
+$t->same('Rank import fixture - Xenios Test',get_post_meta($rank_fixture,Meta::KEY_TITLE,true),'Rank Math post variables imported');
+$t->same(home_url('/rank-canonical/'),get_post_meta($rank_fixture,Meta::KEY_CANONICAL,true),'Rank Math canonical imported');
+$t->same('Rank term description',get_term_meta($rank_term,Meta::KEY_DESCRIPTION,true),'Rank Math term metadata imported');
+$t->check(Meta::sanitize_noindex(get_term_meta($rank_term,Meta::KEY_NOINDEX,true)),'Rank Math term noindex imported');
+$t->same($old_slug,get_post_field('post_name',$unrelated_fixture),'Native slug preserved');
+$t->same($old_rank_permalink,get_permalink($rank_fixture),'Native permalink preserved even with custom canonical');
+$t->same($old_thumbnail,get_option(Meta::OPTION_THUMBNAIL),'Global fallback image unchanged');
+foreach ([['post',$unrelated_fixture],['term',$unrelated_term]] as [$kind,$id]) {
+    wp_cache_delete($id,$kind.'_meta');
+    foreach ([Meta::KEY_TITLE,Meta::KEY_DESCRIPTION,Meta::KEY_CANONICAL,Meta::KEY_NOINDEX] as $key) $t->check(!metadata_exists($kind,$id,$key),'Unrelated-only '.$kind.' receives no '.$key);
+}
+$t->same(['name'=>'Ignore schema'],get_post_meta($rank_fixture,'rank_math_schema_Article',true),'Source schema remains unchanged');
+
+// Real WordPress crawl settings: feed endpoint versus discovery, virtual robots and live REST.
+$crawl_option=\XeniosSEO\Crawl::OPTION;
+$t->same([],get_option($crawl_option),'Crawl controls default to off');
+$t->check(!array_key_exists($crawl_option,wp_load_alloptions()),'Crawl option not autoloaded');
+$old_public=get_option('blog_public');update_option('blog_public','1');
+update_option($crawl_option,['shortlink'=>true,'rest_discovery'=>true,'feed_global'=>true,'feed_atom_rdf'=>true,'robots_rest'=>true,'robots_search'=>true,'bot_gpt'=>true]);
+$crawl_head=http_head(get_permalink($rank_fixture));
+$t->check(!str_contains($crawl_head,'rel="https://api.w.org/"') && !str_contains($crawl_head,'rel="shortlink"'),'Configured discovery links removed');
+$feed_response=wp_remote_get(get_feed_link('rss2'),['timeout'=>25,'redirection'=>0]);
+$t->same(404,wp_remote_retrieve_response_code($feed_response),'Disabled global feed returns HTTP 404');
+$category_feed=wp_remote_get(get_category_feed_link($category_id,'rss2'),['timeout'=>25]);
+$t->same(200,wp_remote_retrieve_response_code($category_feed),'Unselected category feed remains accessible');
+$atom_feed=wp_remote_get(get_category_feed_link($category_id,'atom'),['timeout'=>25,'redirection'=>0]);
+$t->same(404,wp_remote_retrieve_response_code($atom_feed),'Atom format disabled across feed contexts');
+$rest_response=wp_remote_get(get_rest_url(null,'wp/v2/types'),['timeout'=>25]);
+$t->same(200,wp_remote_retrieve_response_code($rest_response),'REST API remains available after discovery/crawl cleanup');
+$robot_response=wp_remote_get(home_url('/robots.txt'),['timeout'=>25]);
+$robot_body=wp_remote_retrieve_body($robot_response);
+$t->check(wp_remote_retrieve_response_code($robot_response)===200 && str_contains($robot_body,'User-agent: GPTBot') && str_contains($robot_body,'rest_route=') && str_contains($robot_body,'?s='),'Virtual robots file contains configured agent and path rules');
+update_option($crawl_option,[]);update_option('blog_public',$old_public);
+foreach(['wpseo_titles','wpseo_taxonomy_meta','wpseo_social','rank-math-options-titles'] as $source_option)delete_option($source_option);
+
+// Native sitemap extension: real provider queries, page counts, XML and admin routes.
+use XeniosSEO\Sitemap;
+use XeniosSEO\SitemapAdmin;
+$sm_old=Sitemap::settings();$sm_old_reading=get_option('show_on_front');$sm_old_public=get_option('blog_public');
+$t->check(!array_key_exists(Sitemap::OPTION,wp_load_alloptions()),'Sitemap option is not autoloaded');
+$t->same(Sitemap::defaults(),$sm_old,'Existing native provider visibility defaults retained');
+update_option('blog_public','1');update_option('show_on_front','page');
+wp_set_current_user($admin->ID);
+$sm_category=term_fixture('Sitemap test filter','category');
+$sm_other_category=term_fixture('Sitemap other filter','category');
+$sm_ids=[];
+foreach (['first','self','canonical','noindex','excluded','protected','draft','private','last'] as $name) {
+    $args=['post_title'=>'Sitemap fixture '.$name,'post_category'=>[$sm_category]];
+    if($name==='protected')$args['post_password']='secret';
+    if(in_array($name,['draft','private'],true))$args['post_status']=$name;
+    $sm_ids[$name]=fixture($args);
+}
+$sm_outside=fixture(['post_title'=>'Sitemap outside filter','post_category'=>[$sm_other_category]]);
+update_post_meta($sm_ids['self'],Meta::KEY_CANONICAL,get_permalink($sm_ids['self']));
+update_post_meta($sm_ids['canonical'],Meta::KEY_CANONICAL,home_url('/another-canonical/'));
+update_post_meta($sm_ids['noindex'],Meta::KEY_NOINDEX,true);
+update_post_meta($sm_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
+$sm_settings=['enabled'=>true,'authors'=>false,'lastmod'=>true,'legacy_alias'=>true,'disabled_posts'=>['page'],'disabled_terms'=>['post_tag'],'filters'=>['post'=>['mode'=>'include','terms'=>[$sm_category]]]];
+update_option(Sitemap::OPTION,$sm_settings,false);
+$sm_posts=new WP_Sitemaps_Posts();$sm_terms=new WP_Sitemaps_Taxonomies();
+$sm_limit=static fn($max,$object)=>2;
+add_filter('wp_sitemaps_max_urls',$sm_limit,100,2);
+$t->same(2,$sm_posts->get_max_num_pages('post'),'Native post page count includes only eligible filtered content');
+$sm_p1=$sm_posts->get_url_list(1,'post');$sm_p2=$sm_posts->get_url_list(2,'post');
+$sm_expected=array_map('get_permalink',[$sm_ids['first'],$sm_ids['self'],$sm_ids['last']]);
+$t->same(array_slice($sm_expected,0,2),array_column($sm_p1,'loc'),'Native first page contains expected URLs including self-canonical');
+$t->same(array_slice($sm_expected,2),array_column($sm_p2,'loc'),'Native second page contains remaining eligible URL');
+$t->same([],$sm_posts->get_url_list(3,'post'),'Excluded content does not leave extra post sitemap pages');
+$t->same(get_post_modified_time(DATE_W3C,true,$sm_ids['first']),$sm_p1[0]['lastmod']??null,'Sitemap uses actual modified GMT date');
+$t->same([],$sm_posts->get_url_list(1,'page'),'Hidden page sitemap returns no entries');
+// Metadata changes in the same request must invalidate the canonical list and core query caches.
+update_post_meta($sm_ids['self'],Meta::KEY_CANONICAL,home_url('/changed-canonical/'));
+$t->same(1,$sm_posts->get_max_num_pages('post'),'Changed canonical immediately reduces page count');
+update_post_meta($sm_ids['self'],Meta::KEY_CANONICAL,get_permalink($sm_ids['self']));
+$t->same(2,$sm_posts->get_max_num_pages('post'),'Restored self-canonical immediately restores page count');
+// Same shared flag works via the normal editor, and can be restored independently of noindex.
+$_POST=['xseo_meta_nonce'=>wp_create_nonce('xseo_meta_save'),'xseo_sitemap_exclude'=>'1'];
+Admin::save_metabox($sm_ids['first'],get_post($sm_ids['first']));$_POST=[];
+$t->check(Meta::sanitize_noindex(get_post_meta($sm_ids['first'],Meta::KEY_SITEMAP_EXCLUDE,true)),'Native post save stores explicit exclusion');
+$t->check(!Meta::sanitize_noindex(get_post_meta($sm_ids['first'],Meta::KEY_NOINDEX,true)),'Explicit sitemap exclusion does not set noindex');
+$t->same(1,$sm_posts->get_max_num_pages('post'),'Saved exclusion immediately reduces native page count');
+$_POST=['xseo_meta_nonce'=>wp_create_nonce('xseo_meta_save'),'xseo_sitemap_exclude'=>'0'];
+Admin::save_metabox($sm_ids['first'],get_post($sm_ids['first']));$_POST=[];
+$t->check(!metadata_exists('post',$sm_ids['first'],Meta::KEY_SITEMAP_EXCLUDE),'Restoring native checkbox deletes sparse row');
+$sm_normal=get_posts(['post_type'=>'post','post_status'=>'publish','post__in'=>[$sm_ids['excluded'],$sm_ids['noindex']],'fields'=>'ids','suppress_filters'=>false]);
+$t->same(2,count($sm_normal),'Ordinary post query is not sitemap-filtered');
+$sm_term_ids=[];
+foreach (['first','self','canonical','noindex','excluded','last','empty'] as $name) {
+    $sm_term_ids[$name]=term_fixture('Sitemap archive '.$name,'category');
+    if($name!=='empty')wp_set_object_terms($sm_outside,[$sm_term_ids[$name]],'category',true);
+}
+update_term_meta($sm_term_ids['self'],Meta::KEY_CANONICAL,get_term_link($sm_term_ids['self'],'category'));
+update_term_meta($sm_term_ids['canonical'],Meta::KEY_CANONICAL,home_url('/another-archive/'));
+update_term_meta($sm_term_ids['noindex'],Meta::KEY_NOINDEX,true);
+update_term_meta($sm_term_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
+$sm_limit_terms=static function($args,$tax)use($sm_term_ids){if($tax==='category')$args['include']=array_values($sm_term_ids);return $args;};
+add_filter('wp_sitemaps_taxonomies_query_args',$sm_limit_terms,50,2);
+$t->same(2,$sm_terms->get_max_num_pages('category'),'Native term count excludes noindex, canonicalized, explicitly excluded and empty terms');
+$sm_term_expected=array_map(fn($id)=>get_term_link($id,'category'),[$sm_term_ids['first'],$sm_term_ids['self'],$sm_term_ids['last']]);
+$t->same(array_slice($sm_term_expected,0,2),array_column($sm_terms->get_url_list(1,'category'),'loc'),'Native first term page contains expected archives');
+$t->same(array_slice($sm_term_expected,2),array_column($sm_terms->get_url_list(2,'category'),'loc'),'Native second term page contains remaining archive');
+$t->same([],$sm_terms->get_url_list(3,'category'),'No spurious term page after exclusions');
+$t->same([],$sm_terms->get_url_list(1,'post_tag'),'Hidden taxonomy sitemap has no entries');
+$_POST=['xseo_term_nonce'=>wp_create_nonce('xseo_term_save_'.$sm_term_ids['first']),'xseo_sitemap_exclude'=>'1'];
+Admin::save_term($sm_term_ids['first'],0,'category');$_POST=[];
+$t->check(Meta::sanitize_noindex(get_term_meta($sm_term_ids['first'],Meta::KEY_SITEMAP_EXCLUDE,true)),'Native term save stores explicit exclusion');
+$t->same(1,$sm_terms->get_max_num_pages('category'),'Term metadata edit immediately changes count');
+$_POST=['xseo_term_nonce'=>wp_create_nonce('xseo_term_save_'.$sm_term_ids['first']),'xseo_sitemap_exclude'=>'0'];Admin::save_term($sm_term_ids['first'],0,'category');$_POST=[];
+$t->check(!metadata_exists('term',$sm_term_ids['first'],Meta::KEY_SITEMAP_EXCLUDE),'Term restore deletes sparse row');
+$t->same(2,$sm_terms->get_max_num_pages('category'),'Term restore immediately restores count');
+remove_filter('wp_sitemaps_taxonomies_query_args',$sm_limit_terms,50);
+remove_filter('wp_sitemaps_max_urls',$sm_limit,100);
+// Include/exclude filtering changes sitemap queries only, not the underlying content.
+$sm_settings['filters']['post']=['mode'=>'exclude','terms'=>[$sm_category]];update_option(Sitemap::OPTION,$sm_settings,false);
+$sm_exclude_urls=array_column($sm_posts->get_url_list(1,'post'),'loc');
+$t->check(in_array(get_permalink($sm_outside),$sm_exclude_urls,true)&&!in_array(get_permalink($sm_ids['first']),$sm_exclude_urls,true),'Native exclude-term mode retains outside content and removes selected category');
+$sm_settings['filters']['post']=['mode'=>'include','terms'=>[$sm_category]];update_option(Sitemap::OPTION,$sm_settings,false);
+$sm_session=xseo_transfer_session((int)$admin->ID,['xseo_save_sitemap','xseo_sitemap_content']);
+$sm_subscriber=xseo_transfer_session((int)$subscriber,['xseo_save_sitemap','xseo_sitemap_content']);
+$sm_page=$menu_get('admin.php?page=xenios-seo-sitemaps',$sm_session);
+$t->same(200,wp_remote_retrieve_response_code($sm_page),'Sitemaps admin page opens');
+$t->check(str_contains(wp_remote_retrieve_body($sm_page),'xseo-sitemap-config')&&str_contains(wp_remote_retrieve_body($sm_page),'Individual exclusions'),'Sitemap controls and search selector rendered');
+$t->check(wp_remote_retrieve_response_code($menu_get('admin.php?page=xenios-seo-sitemaps',$sm_subscriber))>=400,'Subscriber cannot access sitemap settings');
+$sm_ajax=static function(array $session,array $fields):array{
+    $response=wp_remote_post(admin_url('admin-ajax.php'),['headers'=>['Cookie'=>$session['cookie']],'body'=>array_merge(['action'=>'xseo_sitemap_content','nonce'=>$session['nonces']['xseo_sitemap_content'],'task'=>'search','kind'=>'post','type'=>'post'],$fields),'timeout'=>25,'redirection'=>0]);
+    if(is_wp_error($response))throw new RuntimeException($response->get_error_message());
+    return ['code'=>wp_remote_retrieve_response_code($response),'body'=>json_decode(wp_remote_retrieve_body($response),true)];
+};
+$sm_snapshot=xseo_preview_storage();
+$sm_search=$sm_ajax($sm_session,['query'=>(string)$sm_ids['first']]);
+$t->same(200,$sm_search['code'],'Authorized sitemap search succeeds');
+$t->same($sm_ids['first'],$sm_search['body']['data']['items'][0]['id']??null,'Search finds exact post ID');
+$t->same([],$sm_ajax($sm_session,['query'=>(string)$sm_ids['protected']])['body']['data']['items']??null,'Search does not expose protected content');
+$t->same(403,$sm_ajax($sm_subscriber,['query'=>'fixture'])['code'],'Subscriber cannot search sitemap content');
+$t->same(403,$sm_ajax($sm_session,['nonce'=>'bad'])['code'],'Sitemap search requires valid nonce');
+$t->same($sm_snapshot,xseo_preview_storage(),'Sitemap search requests write no Xenios settings or metadata');
+$sm_change=['task'=>'change','kind'=>'post','id'=>(string)$sm_ids['first'],'exclude'=>'1'];
+$t->same(403,$sm_ajax($sm_subscriber,$sm_change)['code'],'Subscriber cannot change exclusions');
+$t->same(400,$sm_ajax($sm_session,array_replace($sm_change,['id'=>(string)$sm_ids['draft']]))['code'],'Cannot exclude a draft through public selector');
+$sm_changed=$sm_ajax($sm_session,$sm_change);$t->same(true,$sm_changed['body']['data']['item']['excluded']??null,'Central search selector saves shared post exclusion');
+wp_cache_delete($sm_ids['first'],'post_meta');
+$t->check(Meta::sanitize_noindex(get_post_meta($sm_ids['first'],Meta::KEY_SITEMAP_EXCLUDE,true)),'Central change persists same editor metadata');
+$t->same(false,$sm_ajax($sm_session,array_replace($sm_change,['exclude'=>'0']))['body']['data']['item']['excluded']??null,'Central selector restores post');
+wp_cache_delete($sm_ids['first'],'post_meta');
+$t->check(!metadata_exists('post',$sm_ids['first'],Meta::KEY_SITEMAP_EXCLUDE),'Central restore deletes sparse row');
+$sm_change_term=['task'=>'change','kind'=>'term','id'=>(string)$sm_term_ids['first'],'exclude'=>'1'];
+$t->same(true,$sm_ajax($sm_session,$sm_change_term)['body']['data']['item']['excluded']??null,'Central selector saves term exclusion');
+$t->same(false,$sm_ajax($sm_session,array_replace($sm_change_term,['exclude'=>'0']))['body']['data']['item']['excluded']??null,'Central selector restores term');
+wp_cache_delete($sm_term_ids['first'],'term_meta');
+$sm_form=['action'=>'xseo_save_sitemap','_wpnonce'=>$sm_session['nonces']['xseo_save_sitemap'],'xseo_sitemap_complete'=>'1','xseo_sitemap'=>['enabled'=>'1','lastmod'=>'1','legacy_alias'=>'1','disabled_posts'=>['page'],'disabled_terms'=>['post_tag'],'rules'=>['post'=>['mode'=>'include','terms'=>(string)$sm_category]]]];
+$t->same(403,wp_remote_retrieve_response_code(xseo_transfer_request($sm_session,array_replace($sm_form,['_wpnonce'=>'bad']))),'Sitemap settings require a nonce');
+$t->same(403,wp_remote_retrieve_response_code(xseo_transfer_request($sm_subscriber,array_replace($sm_form,['_wpnonce'=>$sm_subscriber['nonces']['xseo_save_sitemap']]))),'Sitemap settings require administrator access');
+$t->same(400,wp_remote_retrieve_response_code(xseo_transfer_request($sm_session,array_replace($sm_form,['xseo_sitemap_complete'=>'0']))),'Truncated settings submission rejected');
+$t->same(302,wp_remote_retrieve_response_code(xseo_transfer_request($sm_session,$sm_form)),'Authorized sitemap settings save redirects');
+wp_cache_delete(Sitemap::OPTION,'options');
+$t->same($sm_settings,Sitemap::settings(),'HTTP settings save persists validated filters');
+$t->check(!array_key_exists(Sitemap::OPTION,wp_load_alloptions()),'Sitemap settings remain non-autoloaded after save');
+// Core XML routes from an independent HTTP request.
+$sm_get=static function($url){$res=wp_remote_get($url,['timeout'=>25,'redirection'=>0]);if(is_wp_error($res))throw new RuntimeException($res->get_error_message());return $res;};
+$sm_xml=static function($res){$body=wp_remote_retrieve_body($res);$xml=simplexml_load_string($body,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);return $xml?:null;};
+$sm_locs=static function($xml){return $xml?array_map('strval',$xml->xpath('//*[local-name()="loc"]')?:[]):[];};
+$sm_index=$sm_get(home_url('/wp-sitemap.xml'));$t->same(200,wp_remote_retrieve_response_code($sm_index),'Native sitemap index HTTP succeeds');
+$sm_index_locs=$sm_locs($sm_xml($sm_index));
+$t->check(in_array(home_url('/wp-sitemap-posts-post-1.xml'),$sm_index_locs,true),'Index advertises eligible post sitemap');
+$t->check(!array_filter($sm_index_locs,fn($url)=>str_contains($url,'-page-')||str_contains($url,'-users-')||str_contains($url,'-post_tag-')),'Index omits hidden page, tag and author providers');
+$sm_http_posts=$sm_get(home_url('/wp-sitemap-posts-post-1.xml'));
+$t->same(200,wp_remote_retrieve_response_code($sm_http_posts),'Native post sitemap HTTP succeeds');
+$t->same($sm_expected,$sm_locs($sm_xml($sm_http_posts)),'Actual HTTP XML has exactly eligible selected posts');
+$t->check(str_contains(wp_remote_retrieve_body($sm_http_posts),'<lastmod>'),'Actual XML contains lastmod');
+$sm_http_terms=$sm_get(home_url('/wp-sitemap-taxonomies-category-1.xml'));
+$sm_term_urls=$sm_locs($sm_xml($sm_http_terms));
+foreach($sm_term_expected as $url)$t->check(in_array($url,$sm_term_urls,true),'HTTP category sitemap contains eligible archive '.$url);
+foreach(['canonical','noindex','excluded','empty'] as $key)$t->check(!in_array(get_term_link($sm_term_ids[$key],'category'),$sm_term_urls,true),'HTTP category sitemap omits '.$key.' archive');
+$t->same(404,wp_remote_retrieve_response_code($sm_get(home_url('/wp-sitemap-posts-page-1.xml'))),'Hidden page sitemap route returns 404');
+$t->same(404,wp_remote_retrieve_response_code($sm_get(home_url('/wp-sitemap-users-1.xml'))),'Disabled author sitemap route returns 404');
+$sm_alias=$sm_get(home_url('/sitemap_index.xml'));
+$t->same(301,wp_remote_retrieve_response_code($sm_alias),'Legacy sitemap alias redirects permanently');
+$t->same(home_url('/wp-sitemap.xml'),wp_remote_retrieve_header($sm_alias,'location'),'Legacy alias targets native index');
+$t->check(str_contains(wp_remote_retrieve_body($sm_get(home_url('/robots.txt'))),'Sitemap: '.home_url('/wp-sitemap.xml')),'Core robots.txt advertises native sitemap');
+$sm_settings['lastmod']=false;update_option(Sitemap::OPTION,$sm_settings,false);
+$t->check(!str_contains(wp_remote_retrieve_body($sm_get(home_url('/wp-sitemap-posts-post-1.xml'))),'<lastmod>'),'Lastmod toggle affects actual XML');
+$sm_settings['enabled']=false;update_option(Sitemap::OPTION,$sm_settings,false);
+$t->same(404,wp_remote_retrieve_response_code($sm_get(home_url('/wp-sitemap.xml'))),'Global toggle disables XML route');
+$t->check(!str_contains(wp_remote_retrieve_body($sm_get(home_url('/robots.txt'))),'Sitemap:'),'Disabled sitemap not advertised in virtual robots.txt');
+$t->check(wp_remote_retrieve_response_code($sm_get(home_url('/sitemap_index.xml')))!==301,'Disabled sitemap does not redirect legacy alias');
+$sm_settings['enabled']=true;update_option(Sitemap::OPTION,$sm_settings,false);update_option('blog_public','0');
+$t->same(404,wp_remote_retrieve_response_code($sm_get(home_url('/wp-sitemap.xml'))),'Private site not re-enabled by sitemap toggle');
+update_option('blog_public',$sm_old_public);update_option('show_on_front',$sm_old_reading);update_option(Sitemap::OPTION,$sm_old,false);
+// Keep one authored exclusion to verify uninstall preserves content metadata.
+update_post_meta($sm_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
+update_term_meta($sm_term_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
+
 // Confirm storage and uninstall contract without dropping any WordPress data.
 global $wpdb;
 $tables = $wpdb->get_col('SHOW TABLES');
@@ -1025,6 +1284,10 @@ $t->same('', plugin_head(), 'SEO conflict suppresses latest-posts homepage outpu
 define('WP_UNINSTALL_PLUGIN', 'xenios-seo/xenios-seo.php');
 require dirname(__DIR__) . '/uninstall.php';
 $t->same(false, get_option(Meta::OPTION_THUMBNAIL), 'Uninstall removes default image option');
+$t->same(false,get_option($crawl_option),'Uninstall removes crawl settings option');
+$t->same(false,get_option(Sitemap::OPTION),'Uninstall removes sitemap settings option');
+$t->check(Meta::sanitize_noindex(get_post_meta($sm_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true)),'Uninstall preserves authored post sitemap exclusion');
+$t->check(Meta::sanitize_noindex(get_term_meta($sm_term_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true)),'Uninstall preserves authored term sitemap exclusion');
 $t->same(false,get_option($schema_repo::OPTION),'Uninstall removes central schema mapping option');
 $t->same(['product-http'=>['action'=>'disable']],$schema_repo::local(get_post($schema_fixture_id)),'Uninstall preserves post schema overrides');
 $t->same(['term-http1'=>['action'=>'disable']],$schema_repo::local(get_term($category_id,'category')),'Uninstall preserves term schema overrides');

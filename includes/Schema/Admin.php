@@ -107,7 +107,7 @@ final class Admin
         } catch (\Throwable $error) {
             wp_die(esc_html($error->getMessage()), 'Schema import failed', ['back_link' => true, 'response' => 400]);
         }
-        wp_safe_redirect(self::url(['updated' => 'imported', 'added' => $plan['added'], 'skipped' => $plan['skipped'], 'reset' => $plan['reset']]));
+        wp_safe_redirect(\XeniosSEO\Migration::url(['updated' => 'imported', 'added' => $plan['added'], 'skipped' => $plan['skipped'], 'reset' => $plan['reset']]));
         exit;
     }
     /** Authenticated, read-only sample search and preview. Never calls saveSettings or saveLocal. */
@@ -174,8 +174,11 @@ final class Admin
         } else { throw new \InvalidArgumentException('Choose posts or terms to search.'); }
         return $results;
     }
+    public static function renderTransfer(): void {
+        self::transferForm(MappingRepository::all());
+    }
     private static function transferForm(array $mappings): void {
-        self::heading('Import / export schema mappings');
+        echo '<h2>Schema mapping transfer</h2>';
         echo '<h2>Export</h2><p>Download all central schema mappings, including disabled mappings, static values and references. The file does not contain resolved content, media files, individual SEO fields or local post/term overrides. Keep it private if it contains business details.</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xseo_export_schemas">';
         wp_nonce_field('xseo_schema_export');
@@ -264,7 +267,7 @@ final class Admin
         };
     }
     private static function mappingList(array $mappings, array $labels): void {
-        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'transfer'])) . '">Import / Export</a><hr class="wp-header-end">';
+        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a> <a class="page-title-action" href="' . esc_url(\XeniosSEO\Migration::url()) . '">Import / Export</a><hr class="wp-header-end">';
         $updated = self::queried('updated');
         if (in_array($updated, ['saved', 'deleted'], true)) { echo '<div class="notice notice-success is-dismissible"><p>' . ($updated === 'saved' ? 'Schema mapping saved.' : 'Schema mapping deleted.') . '</p></div>'; }
         if ($updated === 'imported') {

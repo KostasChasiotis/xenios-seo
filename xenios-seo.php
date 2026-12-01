@@ -2,8 +2,8 @@
 
 /**
  * Plugin Name: Xenios SEO
- * Description: Lightweight SEO controls: meta title, description, social previews, canonical URLs, noindex and configurable structured data. No crawling, no scoring.
- * Version: 1.4.0
+ * Description: Lightweight SEO controls: meta title, description, social previews, canonical URLs, noindex, XML sitemaps and configurable structured data. No crawling, no scoring.
+ * Version: 1.6.0
  * Requires at least: 6.0
  * Requires PHP: 8.1
  * Author: Kostas Chasiotis
@@ -21,7 +21,7 @@ if (version_compare(PHP_VERSION, '8.1', '<')) {
 }
 
 // Constants
-define('XSEO_VERSION', '1.4.0');
+define('XSEO_VERSION', '1.6.0');
 define('XSEO_FILE', __FILE__);
 define('XSEO_DIR', plugin_dir_path(__FILE__));
 define('XSEO_URL', plugin_dir_url(__FILE__));
@@ -29,7 +29,11 @@ define('XSEO_URL', plugin_dir_url(__FILE__));
 // Includes
 require_once XSEO_DIR . 'includes/Compat.php';
 require_once XSEO_DIR . 'includes/Meta.php';
+require_once XSEO_DIR . 'includes/Crawl.php';
+require_once XSEO_DIR . 'includes/Migration.php';
 require_once XSEO_DIR . 'includes/Frontend.php';
+require_once XSEO_DIR . 'includes/Sitemap.php';
+require_once XSEO_DIR . 'includes/SitemapAdmin.php';
 require_once XSEO_DIR . 'includes/Admin.php';
 require_once XSEO_DIR . 'includes/Schema/bootstrap.php';
 
@@ -49,9 +53,13 @@ add_action('rest_api_init', [\XeniosSEO\Meta::class, 'register_rest_privacy'], P
 
 add_action('plugins_loaded', function () {
     \XeniosSEO\Frontend::init();
+    \XeniosSEO\Sitemap::init();
+    add_action('init', [\XeniosSEO\Crawl::class, 'init'], 99);
     add_action('wp_head', [\XeniosSEO\Schema\Core\SchemaManager::class, 'render'], 20);
     if (is_admin()) {
         \XeniosSEO\Admin::init();
         \XeniosSEO\Schema\Admin::init();
+        \XeniosSEO\Migration::init();
+        \XeniosSEO\SitemapAdmin::init();
     }
 });

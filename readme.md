@@ -2,7 +2,7 @@
 
 Lightweight WordPress SEO plugin for basic on-page metadata. No crawler, SEO score, keyword analysis, background task, custom database table, external service or runtime build step.
 
-Current version: **1.3.1**. Requires PHP 8.1+ and WordPress 6.0+. See [versions.md](versions.md).
+Current version: **1.6.0**. Requires PHP 8.1+ and WordPress 6.0+. See [versions.md](versions.md).
 
 ## Features
 
@@ -11,8 +11,8 @@ Current version: **1.3.1**. Requires PHP 8.1+ and WordPress 6.0+. See [versions.
 - Automatic description: custom text, otherwise explicit excerpt, otherwise plain text from the saved post content (maximum 160 characters for generated descriptions). No rendering of content, blocks or shortcodes to generate metadata. Empty descriptions are omitted. Page-builder content stored outside the post may require a manual description.
 - Featured image for social previews, then optional global image selected from WordPress Media Library. No separate per-post social image field.
 - Open Graph and Twitter tags: title, description, image, image alt when available; Open Graph also includes type, URL and site name.
-- Public singular content, including a static homepage. Optional canonical URL and noindex controls in both editors. Blank canonical retains WordPress's URL (including its pagination logic); noindex off preserves core and other robots directives. Xenios uses core filters rather than printing duplicate tags or changing redirects. A custom canonical also supplies `og:url`. Structured data is entirely opt-in and mapping-driven; sitemap management and redirects are out of scope.
-- Taxonomy archives: categories, tags and public, publicly queryable custom taxonomies. Edit an existing term in its native WordPress edit screen to set the same four SEO fields, with counters and a live title placeholder. Default title is `Term name - Site name`; the stored term description supplies a sanitized, maximum-160-character fallback. The existing global image is used for social previews. WordPress core does not emit a canonical for term archives, so Xenios emits one archive-specific canonical. The optional override applies to page one only; paginated archives retain their own clean canonical URL and receive a `Page N` title suffix. Noindex applies to every page of that term archive. Non-public taxonomies, search, feed, embed and 404 queries are excluded.
+- Public singular content, including a static homepage. Optional canonical URL and noindex controls in both editors. Blank canonical retains WordPress's URL (including its pagination logic); noindex off preserves core and other robots directives. Xenios uses core filters rather than printing duplicate tags or changing redirects. A custom canonical also supplies `og:url`. Structured data is entirely opt-in and mapping-driven; XML sitemap management extends core; redirect management is planned separately.
+- Taxonomy archives: categories, tags and public, publicly queryable custom taxonomies. Edit an existing term in its native WordPress edit screen to set the same SEO fields, with counters and a live title placeholder. Default title is `Term name - Site name`; the stored term description supplies a sanitized, maximum-160-character fallback. The existing global image is used for social previews. WordPress core does not emit a canonical for term archives, so Xenios emits one archive-specific canonical. The optional override applies to page one only; paginated archives retain their own clean canonical URL and receive a `Page N` title suffix. Noindex applies to every page of that term archive. Non-public taxonomies, search, feed, embed and 404 queries are excluded.
 - Posts index: for a dedicated page assigned in Settings > Reading, use its existing four SEO fields, post title/excerpt/content fallbacks, and featured image or global fallback. For the latest-posts homepage, use the site name, sanitized site tagline (omit if empty), global social image and core robots defaults; there are no separate fields. Both index types have their own canonical and pagination-aware title. Page-one custom canonical overrides never replace paginated URLs; assigned-page noindex applies to all its index pages. No metadata is inherited from the post loop. Protected or non-public assigned pages are excluded.
 - Structured data: configure independent global, post-type, taxonomy, post-type-archive, posts-index and homepage mappings in Xenios SEO > Schema Settings. A WordPress-style mapping list links to dedicated add/edit screens and a delete confirmation. Saving a mapping returns to its own edit screen with refreshed revision and success notice. The mapping editor uses compact ACF-style property tables, expandable nested objects/lists, live source summaries and collapsed advanced settings. Static image fields and image lists support the native Media Library alongside manual URLs/IDs; enumerated fields expose blueprint-driven static dropdowns; date and time fields use native browser pickers for static values. Date/time properties allow a date alone or an optional time and UTC offset. Supports multiple same-type schemas, nested fields, references, ACF repeaters, manual lists and per-post/term inheritance, disable, replacement and addition. No schema is generated by default. See [the schema mapping guide](docs/schema-mappings.md).
 - Schema mapping import/export: download a versioned JSON file from the schema mapping list and import it on another installation. New mappings are disabled, IDs and references are preserved, and existing definitions are never overwritten. Review site-specific values before enabling; direct static media/post IDs are cleared by default. No content or media files are copied.
@@ -26,9 +26,19 @@ Current version: **1.3.1**. Requires PHP 8.1+ and WordPress 6.0+. See [versions.
 
 ## Editor previews and admin navigation
 
-The top-level Xenios SEO menu has SEO Settings and Schema Settings, using the supplied transparent 20px SVG, recolored by WordPress. Existing page slugs and settings are unchanged; old Settings GET bookmarks redirect to the new admin.php URLs. Schema import/export remains inside Schema Settings for now. New features are staged separately.
+The top-level Xenios SEO menu has SEO Settings, Schema Settings and Import / Export, using the supplied transparent 20px SVG, recolored by WordPress. Existing page slugs and settings are unchanged; old Settings GET bookmarks redirect to the new admin.php URLs. Schema import/export is on the dedicated Import / Export page, alongside the metadata importer. In post editors, the search/social preview is above the meta title and description fields.
 
 The previews are visual approximations of search/social cards, not platform eligibility checks. The PHP fallback description uses saved excerpt/content or term description, without executing shortcodes. Unsaved custom metadata and titles update immediately. WordPress's own media resolver may read a newly chosen attachment from the authenticated same-site REST API; no preview-specific persistence or remote validation. Classic image changes use the admin thumbnail until save, and a saved permalink is used until the content is saved unless a canonical override is supplied. No new database keys, dependencies or frontend assets. The editor uses WordPress's native legacy metabox support in Gutenberg rather than the former REST sidebar; the existing post REST registration remains intact.
+
+## Metadata migration and crawl optimization
+
+Use Xenios SEO > Import / Export to scan or import Yoast SEO and Rank Math post/term titles, descriptions, explicit canonical URLs and noindex settings, even if the source plugin is inactive. Imports are additive only, with bounded batches, conflict reporting and no changes to source data or native slugs. Unrelated metadata and global image settings are ignored without warnings. Supported variables resolve to plain text, not live templates. See [migration and crawl optimization](docs/migration-crawl.md) for coverage, limitations and the migration checklist.
+
+SEO Settings includes opt-in cleanup for discovery metadata, feeds, emoji scripts and virtual robots.txt crawler rules. The REST API remains enabled; query parameters are never removed. All cleanup is off by default.
+
+## XML sitemaps
+
+Use **Xenios SEO > Sitemaps** to control the native WordPress sitemap index, individual public post types, taxonomies and authors. Per-post-type rules can include or exclude directly assigned taxonomy terms. Individual posts and terms can be excluded or restored from their editor or the central searchable selector, independently of noindex. Published, unprotected, indexable, self-canonical content is eligible; filtering precedes native counts and pagination. See [sitemap settings and limitations](docs/sitemaps.md).
 
 ## Storage
 
@@ -40,19 +50,23 @@ WordPress uses the installation's existing table prefix.
 | `wp_postmeta` | `_xseo_description` | Optional custom description |
 | `wp_postmeta` | `_xseo_canonical` | Optional absolute HTTP(S) canonical URL |
 | `wp_postmeta` | `_xseo_noindex` | Optional enabled flag (`1`) |
+| `wp_postmeta` | `_xseo_sitemap_exclude` | Optional explicit sitemap exclusion (`1`) |
 | `wp_termmeta` | `_xseo_title` | Optional custom term title |
 | `wp_termmeta` | `_xseo_description` | Optional custom term description |
 | `wp_termmeta` | `_xseo_canonical` | Optional term canonical override |
 | `wp_termmeta` | `_xseo_noindex` | Optional enabled term flag (`1`) |
+| `wp_termmeta` | `_xseo_sitemap_exclude` | Optional explicit sitemap exclusion (`1`) |
 | `wp_options` | `xseo_default_thumbnail_id` | Global fallback attachment ID (non-autoloaded) |
 | `wp_options` | `xseo_schema_mappings` | Central schema configuration (optional, non-autoloaded) |
+| `wp_options` | `xseo_crawl` | Enabled crawl cleanup switches (non-autoloaded) |
+| `wp_options` | `xseo_sitemap` | Sitemap visibility, date, alias and taxonomy rules (non-autoloaded) |
 | `wp_postmeta` / `wp_termmeta` | `_xseo_schema_overrides` | Optional local schema overrides, only when configured |
 
 Featured image data is managed by WordPress. Computed fallbacks are not stored. Posts index support uses the assigned page's existing post metadata or the existing site name and tagline; it adds no storage keys. The native metabox in both editors and the native term form remove cleared meta rows. The existing post REST API remains available for integrations and may retain empty or disabled values when explicitly written via REST. Term SEO fields are not exposed through REST. Noindex defaults to off; enabling it does not override existing nofollow or site-wide indexing restrictions. Canonical overrides accept absolute HTTP(S) URLs without credentials or fragments, including cross-domain URLs and query strings; invalid values revert to the default. There is no separate SEO image record, custom table or cache/transient.
 
 The fallback option is initialized on activation and on the plugin settings screen, not every front-end request. The unused `xseo_default_description` option from 1.0.0 is removed at the same point. Existing fallback images and custom metadata are preserved. WordPress 6.4+ also corrects autoload for a previously existing fallback option using its native API. On older WordPress, an already-existing autoloaded option is not changed by the new helper; fresh installs use non-autoload.
 
-Uninstall removes the fallback, obsolete description and central schema mapping options for the current site while preserving per-post and per-term SEO values, including schema overrides. WordPress removes term metadata when a term is deleted. Network-wide multisite lifecycle cleanup is not implemented.
+Uninstall removes the fallback, obsolete description and central schema mapping and crawl cleanup options for the current site while preserving per-post and per-term SEO values, including schema overrides. WordPress removes term metadata when a term is deleted. Network-wide multisite lifecycle cleanup is not implemented.
 
 ## Local development and tests
 

@@ -136,6 +136,8 @@
             const noindex = root.querySelector('#xseo_noindex');
             noindex.checked = false;
             noindex.dispatchEvent(new Event('change', {bubbles: true}));
+            const exclude = root.querySelector('#xseo_sitemap_exclude');
+            if (exclude) { exclude.checked = false; exclude.dispatchEvent(new Event('change', {bubbles: true})); }
         });
         [title, description, canonical].forEach(field => field.addEventListener('input', refresh));
         root.querySelectorAll('[data-xseo-tablist]').forEach(list => initTabs(root, list));

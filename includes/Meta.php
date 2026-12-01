@@ -12,6 +12,7 @@ class Meta
     const KEY_DESCRIPTION = '_xseo_description';
     const KEY_CANONICAL = '_xseo_canonical';
     const KEY_NOINDEX = '_xseo_noindex';
+    const KEY_SITEMAP_EXCLUDE = '_xseo_sitemap_exclude';
     const OPTION_THUMBNAIL = 'xseo_default_thumbnail_id';
 
     private static function fields(): array
@@ -21,6 +22,7 @@ class Meta
             self::KEY_DESCRIPTION => ['string', '', 'sanitize_description'],
             self::KEY_CANONICAL => ['string', '', 'sanitize_canonical'],
             self::KEY_NOINDEX => ['boolean', false, 'sanitize_noindex'],
+            self::KEY_SITEMAP_EXCLUDE => ['boolean', false, 'sanitize_noindex'],
         ];
     }
 
@@ -101,8 +103,12 @@ class Meta
     public static function prepare_settings()
     {
         add_option(self::OPTION_THUMBNAIL, 0, '', false);
+        add_option('xseo_crawl', [], '', false);
+        add_option('xseo_sitemap', [], '', false);
         if (function_exists('wp_set_option_autoload')) {
             wp_set_option_autoload(self::OPTION_THUMBNAIL, false);
+            wp_set_option_autoload('xseo_crawl', false);
+            wp_set_option_autoload('xseo_sitemap', false);
         }
         delete_option('xseo_default_description');
     }

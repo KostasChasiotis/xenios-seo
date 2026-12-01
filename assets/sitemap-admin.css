@@ -1,0 +1,13 @@
+.xseo-sitemap-table td { vertical-align: top; }
+.xseo-sitemap-table td:first-child { width: 20%; }
+.xseo-sitemap-table td:nth-child(2) { width: 20%; }
+.xseo-sitemap-rule-terms { margin-top: 12px; }
+.xseo-sitemap-settings [hidden] { display: none !important; }
+.xseo-sitemap-picker { position: relative; max-width: 500px; margin-top: 8px; }
+.xseo-sitemap-picker label span { display: block; margin-bottom: 4px; }
+.xseo-sitemap-picker input { width: 100%; max-width: 100%; }
+.xseo-sitemap-results { position: absolute; z-index: 20; background: #fff; border: 1px solid #8c8f94; width: 100%; max-height: 240px; overflow-y: auto; box-shadow: 0 3px 8px #0002; box-sizing: border-box; }
+.xseo-sitemap-results [role="option"] { padding: 8px; cursor: pointer; }
+.xseo-sitemap-results [role="option"]:hover, .xseo-sitemap-results [aria-selected="true"] { background: #e5f2fa; }
+.xseo-sitemap-selected li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 782px) { .xseo-sitemap-table td, .xseo-sitemap-table th { padding: 8px; } .xseo-sitemap-table select { max-width: 100%; } .xseo-sitemap-table td:first-child, .xseo-sitemap-table td:nth-child(2) { width: auto; } }

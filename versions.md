@@ -1,5 +1,28 @@
 # Xenios SEO versions
 
+## 1.6.0 — native XML sitemap management
+
+- Add Sitemaps submenu, global and per-provider visibility, direct taxonomy membership include/exclude filters, and searchable individual exclusion/restore controls shared with the unified editor.
+- Filter published, unprotected post and public term sitemap queries before counts/pagination, excluding Xenios noindex, explicit exclusions and valid custom canonicals pointing elsewhere. Keep native self-canonical entries and native author behavior. Add valid UTC post lastmod and optional 301 legacy index alias when otherwise a 404 and no known conflict. Respect private sites and known SEO providers.
+- One non-autoloaded option `xseo_sitemap` and sparse `_xseo_sitemap_exclude` post/term metadata. No new tables, dependencies, jobs, physical XML, persistent plugin caches or frontend assets. See `docs/sitemaps.md` for defaults, scope, limitations and redirect integration.
+
+Verification: 207 metadata + 712 schema + 124 migration/crawl + 86 sitemap checks (1129 total), Node editor/importer/sitemap suites, standalone Chromium at 1100/390px using generated admin markup and mocked AJAX, syntax and production package checks. Real WordPress XML/HTTP, query counts and permission regressions added; Docker unavailable, not executed here. User-side `./test.sh` and live sitemap verification pending. Next: v1.7.0 redirects.
+
+## 1.5.1 — focused metadata migration
+
+- Limit Yoast/Rank Math imports to meta title, meta description, explicitly stored custom canonical URL and noindex. Preserve native WordPress slugs/permalinks, original plugin data and existing Xenios fields. Remove social/image imports, unrelated metadata scans, site import requests and irrelevant warnings. Preserve inherited noindex and supported variable expansion without importing global settings.
+- Clarify field counts and count content with nothing to import. Keep dry run, bounded batches, conflict and conversion diagnostics, report download, authorization and safe repeated imports. No new storage or frontend changes; crawl optimization and schema transfer are unchanged.
+
+Verification: 205 metadata + 712 schema + 124 migration/crawl checks (1041 total), Node editor/importer suites, PHP/JS syntax and production package checks. Real WordPress HTTP regression additions not executed (Docker unavailable); user-side full tests and migration dry run pending. Next: v1.6.0 sitemap extension.
+
+## 1.5.0 — metadata migration and crawl optimization
+
+- Move search/social previews above post SEO fields; preserve term layout and unified editor behavior.
+- Add Import / Export submenu with existing central schema transfer and administrator-only Yoast/Rank Math metadata migration. Dry run, bounded 50-object batches, additive field writes, conflict/review reports, source preservation, supported variable snapshots and valid site-wide image fallback import. No source plugin activation required. No unsupported metadata conversion, overwrite mode or migration job storage.
+- Add non-autoloaded `xseo_crawl` option with default-off controls for shortlink, REST/RSD/WLW/oEmbed discovery, generator/pingback/powered-by headers, granular feed endpoints/discovery, emoji resources and virtual robots.txt REST/search and selected bot rules. No query parameter rewriting, REST route removal, new frontend assets, external services or tables. Disabled feeds return HTTP 404. See `docs/migration-crawl.md`.
+
+Verification: 205 metadata + 712 schema + 103 migration/crawl checks (1020 total), Node editor and importer suites, syntax and production package checks. Real WordPress HTTP migration and cleanup regressions added; Docker and live source-plugin verification pending. User reports v1.4.0 UI works; last explicitly confirmed full suite is v1.3.1.
+
 ## 1.4.0 — admin navigation and unified content editor
 
 - Move existing SEO and Schema settings to the primary Xenios SEO menu, with supplied 20px transparent SVG and old Settings GET bookmark redirects. Preserve settings and schema page slugs, form actions, capabilities and mapping revisions.

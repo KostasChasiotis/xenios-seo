@@ -22,7 +22,7 @@ function mount({kind = 'post', block = false, schema = true, image = 'https://ex
     const thumb = new Node('_thumbnail_id'); thumb.value = '10';
     const classicImage = new Node(); classicImage.setAttribute('src','https://example.test/new-classic.png');
     config.textContent = JSON.stringify({kind, siteName:'Xenios', url:'https://example.test/tour/', description:'Saved fallback description', featuredId:10, image, fallbackImage:'https://example.test/default.png'});
-    for (const id of ['xseo_title','xseo_description','xseo_canonical','xseo_noindex','xseo_use_placeholder','xseo_clear_fields','xseo_title_counter','xseo_desc_counter']) fields['#'+id] = new Node(id);
+    for (const id of ['xseo_title','xseo_description','xseo_canonical','xseo_noindex','xseo_sitemap_exclude','xseo_use_placeholder','xseo_clear_fields','xseo_title_counter','xseo_desc_counter']) fields['#'+id] = new Node(id);
     fields['#xseo_title'].placeholder = 'First title - Xenios';
     fields['.xseo-content-state'] = config; fields['.xseo-snippet-preview'] = new Node();
     for (const n of ['site','url','domain','title','description','image']) text[n] = [new Node(),new Node()];
@@ -65,8 +65,12 @@ app.groups.preview.buttons[2].fire('click');assert.equal(app.groups.preview.pane
 app.changeFeatured(0);assert.equal(app.text.image[0].getAttribute('src'),'https://example.test/default.png');
 app.changeFeatured(11,'https://example.test/new.png');assert.equal(app.text.image[1].getAttribute('src'),'https://example.test/new.png');
 app.changeFeatured(12,'javascript:alert(1)');assert.equal(app.text.image[0].getAttribute('src'),'https://example.test/default.png');
-app.field('xseo_clear_fields').fire('click');assert.equal(title.value,'');assert.equal(app.field('xseo_description').value,'');assert.equal(app.field('xseo_canonical').value,'');assert.equal(app.field('xseo_noindex').checked,false);assert.equal(app.text.title[0].textContent,'New & revised - Xenios');assert.equal(app.dispatches(),0);
+app.field('xseo_sitemap_exclude').checked=true; app.field('xseo_clear_fields').fire('click'); assert.equal(app.field('xseo_sitemap_exclude').checked,false);assert.equal(title.value,'');assert.equal(app.field('xseo_description').value,'');assert.equal(app.field('xseo_canonical').value,'');assert.equal(app.field('xseo_noindex').checked,false);assert.equal(app.text.title[0].textContent,'New & revised - Xenios');assert.equal(app.dispatches(),0);
 const classic=mount();classic.changeTitle('Classic rename');assert.equal(classic.field('xseo_title').placeholder,'Classic rename - Xenios');classic.changeFeatured(11,'https://example.test/new-classic.png');assert.equal(classic.text.image[0].getAttribute('src'),'https://example.test/new-classic.png');classic.changeFeatured(-1);assert.equal(classic.text.image[0].getAttribute('src'),'https://example.test/default.png');
 const term=mount({kind:'term',schema:false});term.changeTitle('Renamed term');assert.equal(term.text.title[0].textContent,'Renamed term - Xenios');assert.equal(term.text.image[0].getAttribute('src'),'https://example.test/default.png');assert.equal(term.groups.editor,undefined);
 console.log('PASS: Unified editor tabs, live title/description/canonical, counters, media fallbacks, keyboard controls and stateless previews.');
 require('./schema-admin-flow.cjs');
+
+require('./migration-flow.cjs');
+
+require('./sitemap-admin-flow.cjs');
