@@ -22,6 +22,8 @@ use WP_Post;
  */
 final class ValueNormalizer
 {
+    public const MAX_VALUE_BYTES = 262144;
+    public const MAX_LIST_ITEMS = 250;
 	/**
 	 * Normalize a raw value using the requested transformer.
 	 *
@@ -31,6 +33,7 @@ final class ValueNormalizer
 	 */
 	public function normalize(mixed $value, ?string $transform): mixed
 	{
+        if (is_string($value) && strlen($value) > self::MAX_VALUE_BYTES) { return null; }
 		$transformer = ValueTransformer::tryFrom((string) ($transform ?: ValueTransformer::None->value));
 
 		return match ($transformer) {
@@ -133,7 +136,8 @@ final class ValueNormalizer
 		}
 
 		if (is_numeric($value)) {
-			return (int) $value === 1;
+            $number = (float) $value;
+            return $number === 1.0 ? true : ($number === 0.0 ? false : null);
 		}
 
 		$text = strtolower($this->cleanText($value));
@@ -202,7 +206,7 @@ final class ValueNormalizer
 
 		$urls = [];
 
-		foreach ($value as $item) {
+		foreach (array_slice($value, 0, self::MAX_LIST_ITEMS) as $item) {
 			$url = $this->toImageUrl($item);
 
 			if ($url !== '') {

@@ -43,6 +43,36 @@ class Meta
         }
     }
 
+    /** The REST meta auth callback protects writes, not reads. Keep protected
+     * content's SEO fields out of public core REST representations as well. */
+    public static function register_rest_privacy(): void
+    {
+        foreach (get_post_types(['show_in_rest' => true]) as $type) {
+            add_filter('rest_prepare_' . $type, [__CLASS__, 'filter_rest_metadata'], PHP_INT_MAX, 3);
+        }
+    }
+
+    public static function filter_rest_metadata($response, $post, $request)
+    {
+        if (! $response instanceof \WP_REST_Response || ! $post instanceof \WP_Post) {
+            return $response;
+        }
+        if ($request->get_param('context') === 'edit' && current_user_can('edit_post', $post->ID)) {
+            return $response;
+        }
+        if (is_post_publicly_viewable($post) && $post->post_password === '') {
+            return $response;
+        }
+        $data = $response->get_data();
+        if (is_array($data) && isset($data['meta']) && is_array($data['meta'])) {
+            foreach (array_keys(self::fields()) as $key) {
+                unset($data['meta'][$key]);
+            }
+            $response->set_data($data);
+        }
+        return $response;
+    }
+
     public static function supports_taxonomy($taxonomy): bool
     {
         $type = get_taxonomy($taxonomy);

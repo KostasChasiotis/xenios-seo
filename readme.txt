@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -10,9 +10,10 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 
 == Description ==
 
-* Edit meta title and description in Classic Editor or Gutenberg.
+* Unified Xenios SEO metabox in Classic Editor and Gutenberg, and a matching native term editor, with SEO and administrator-only Schema tabs.
+* Preview Google, Meta and X/Twitter cards locally as metadata changes; saved body/permalink fallbacks refresh on save.
 * Empty titles use the post title and site name; empty descriptions use the stored excerpt or content when available.
-* Featured images supply Open Graph and Twitter images, with an optional Media Library fallback in Settings > Xenios SEO.
+* Featured images supply Open Graph and Twitter images, with an optional Media Library fallback in Xenios SEO > SEO Settings.
 * Open Graph and Twitter metadata is emitted for public singular content, including a static homepage. Optional canonical URL overrides and noindex use the core WordPress canonical and robots filters without duplicate output or redirects.
 * Edit title, description, canonical and noindex for existing categories, tags and public, viewable custom taxonomy terms in their native edit screens. Term archives use the global social image and self-canonical pagination.
 * The posts index uses the assigned posts page's existing SEO fields and featured image, or site name, tagline and global social image for the latest-posts homepage. Both use pagination-aware canonicals and titles.
@@ -24,7 +25,7 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 
 1. Upload the installable xenios-seo.zip from Plugins > Add New > Upload Plugin.
 2. Activate Xenios SEO.
-3. Optionally choose a default social thumbnail in Settings > Xenios SEO.
+3. Optionally choose a default social thumbnail in Xenios SEO > SEO Settings.
 
 == Frequently Asked Questions ==
 
@@ -35,6 +36,15 @@ No. Metadata is calculated only when the relevant page is requested.
 No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
 
 == Changelog ==
+
+= 1.4.0 =
+* Top-level Xenios SEO admin menu with SEO Settings and Schema Settings and a transparent recolorable SVG.
+* One tabbed native SEO/Schema editor for Classic, Gutenberg and public terms; existing fields and permissions preserved.
+* Stateless Google, Meta and X/Twitter previews with shared frontend description and image fallbacks. No new storage or public assets.
+
+= 1.3.1 =
+* Harden protected-content REST responses, nested ACF source handling, preview sample validation, schema resource bounds and failed-save reporting.
+* Optimize request-local schema registry lookups and reduce duplicated admin configuration payloads. No new storage, dependencies or frontend assets.
 
 = 1.3.0 =
 * Save mappings on their own edit screen.

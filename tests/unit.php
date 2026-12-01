@@ -36,7 +36,7 @@ $GLOBALS['trailing_slash'] = true;
 $GLOBALS['post_fields'] = ['post_title' => 'Example &amp; Test', 'post_excerpt' => '', 'post_content' => ''];
 $GLOBALS['site'] = 'Xenios';
 $GLOBALS['calls'] = [];
-class WP_Post { public $ID = 1; public $post_password = ''; public $post_type = 'post'; }
+class WP_Post { public $ID = 1; public $post_password = ''; public $post_type = 'post'; public $post_status = 'publish'; }
 $GLOBALS['post'] = new WP_Post();
 $GLOBALS['singular'] = true;
 $GLOBALS['public'] = true;
@@ -374,10 +374,10 @@ $GLOBALS['singular'] = true;
 $GLOBALS['post'] = $old_post;
 $t->same(false, Compat::conflicting_seo_active(), 'No SEO plugin detected');
 // Preview context uses explicit public sample IDs and first-page metadata, not the main query.
-function get_post($id) { $post = new WP_Post(); $post->ID=$id; $post->post_type=$id===2||$id===3?'page':'post'; $post->post_password=$id===4?'protected':''; return $id===99?null:$post; }
+function get_post($id) { $post = new WP_Post(); $post->ID=$id; $post->post_type=$id===2||$id===3?'page':($id===6?'attachment':($id===8?'internal':'post')); $post->post_status=$id===7?'draft':'publish'; $post->post_password=$id===4?'protected':''; return $id===99?null:$post; }
 function get_term($id) { $term=new WP_Term(); $term->term_id=$id; $term->taxonomy=$id===2?'hidden':'category'; return $term; }
 function current_user_can($cap,$id) { return $id!==5; }
-function get_post_type_object($type) { return $type==='tour'?(object)['public'=>true,'has_archive'=>true,'labels'=>(object)['name'=>'Tours']]:null; }
+function get_post_type_object($type) { return in_array($type,['tour','post','page','internal'],true)?(object)['public'=>$type!=='internal','has_archive'=>$type==='tour','labels'=>(object)['name'=>'Tours']]:null; }
 function is_post_type_viewable($type) { return $type->public; }
 function get_post_type_archive_link($type) { return 'https://example.test/tours/'; }
 $GLOBALS['public']=true;$GLOBALS['singular']=false;$GLOBALS['preview']=false;$GLOBALS['home']=false;$GLOBALS['archive']='';$GLOBALS['paged']=4;
@@ -391,6 +391,11 @@ $t->same(1,$sample['post']->ID,'Preview never inherits unrelated loop post');
 $t->same(null,Frontend::schema_sample_context('post',4),'Preview rejects password-protected post');
 $t->same(null,Frontend::schema_sample_context('post',5),'Preview rejects unreadable post');
 $t->same(null,Frontend::schema_sample_context('post',99),'Preview rejects missing post');
+$t->same(null,Frontend::schema_sample_context('post',6),'Preview rejects direct attachment samples');
+$t->same(null,Frontend::schema_sample_context('post',7),'Preview rejects unpublished samples');
+$t->same(null,Frontend::schema_sample_context('post',8),'Preview rejects nonpublic content type even when viewable');
+$t->same(null,Frontend::schema_sample_context('post',1,'page'),'Preview rejects post sample outside chosen type');
+$t->same(null,Frontend::schema_sample_context('term',1,'post_tag'),'Preview rejects term outside chosen taxonomy');
 $GLOBALS['public']=false;$t->same(null,Frontend::schema_sample_context('post',1),'Preview rejects non-public content');$GLOBALS['public']=true;
 $t->same('term',Frontend::schema_sample_context('term',1)['kind'],'Preview resolves public taxonomy term');
 $t->same(null,Frontend::schema_sample_context('term',2),'Preview rejects non-public taxonomy');
@@ -408,6 +413,46 @@ $GLOBALS['options']['show_on_front']='posts';
 $t->same('index',Frontend::schema_sample_context('homepage')['kind'],'Latest posts homepage previews as index');
 $t->same(null,Frontend::schema_sample_context('homepage')['post'],'Latest posts homepage has no loop post');
 $GLOBALS['public']=true;$GLOBALS['singular']=true;$GLOBALS['preview']=false;$GLOBALS['home']=false;$GLOBALS['archive']='';$GLOBALS['paged']=1;
+// Core REST uses the registered meta read path independently of the edit auth callback.
+class WP_REST_Response {
+    public function __construct(private array $data) {}
+    public function get_data() { return $this->data; }
+    public function set_data($data) { $this->data=$data; }
+}
+$restMeta=[Meta::KEY_TITLE=>'title',Meta::KEY_DESCRIPTION=>'private',Meta::KEY_CANONICAL=>'https://example.test/',Meta::KEY_NOINDEX=>true,'another_plugin'=>'keep'];
+$restRequest=new class { public string $context='view'; public function get_param($key) { return $this->context; } };
+$restFilter=fn($post)=>Meta::filter_rest_metadata(new WP_REST_Response(['meta'=>$restMeta,'title'=>'keep']),$post,$restRequest)->get_data();
+$t->same($restMeta,$restFilter(get_post(1))['meta'],'Public REST metadata remains available');
+$t->same(['another_plugin'=>'keep'],$restFilter(get_post(4))['meta'],'Protected REST response omits only Xenios metadata');
+$restRequest->context='embed';
+$t->same(['another_plugin'=>'keep'],$restFilter(get_post(4))['meta'],'Protected embed REST response does not disclose SEO fields');
+$restRequest->context='edit';
+$t->same($restMeta,$restFilter(get_post(4))['meta'],'Authorized protected post edit retains metadata');
+$deniedPost=get_post(5);$deniedPost->post_password='secret';
+$t->same(['another_plugin'=>'keep'],$restFilter($deniedPost)['meta'],'Unauthorized edit context cannot disclose protected metadata');
+$GLOBALS['public']=false;$restRequest->context='view';
+$t->same(['another_plugin'=>'keep'],$restFilter(get_post(1))['meta'],'Nonpublic REST representation omits SEO fields');
+$GLOBALS['public']=true;
+$t->same(['title'=>'keep'],Meta::filter_rest_metadata(new WP_REST_Response(['title'=>'keep']),get_post(4),$restRequest)->get_data(),'REST field projection without meta is untouched');
+foreach (['feed','embed','404','search'] as $excluded) {
+    $GLOBALS['excluded_archive']=$excluded;
+    $t->same('',head_html(),'Singular excluded query emits no SEO head: '.$excluded);
+}
+$GLOBALS['excluded_archive']='';
+// The editor and frontend now share these read-only fallback resolvers.
+$GLOBALS['post_fields']['post_excerpt']='<p>Saved &amp; public excerpt.</p>[demo]';
+$GLOBALS['meta'][1][Meta::KEY_DESCRIPTION]='Custom description';
+$t->same('Saved & public excerpt.',Frontend::fallback_post_description(1),'Preview fallback ignores the current custom description');
+$t->same('First & second. More.',Frontend::description_from_text('<p>First &amp; second.</p><p>More.</p>[demo]'),'Term preview fallback uses the same text sanitizer');
+$GLOBALS['options'][Meta::OPTION_THUMBNAIL]=8;
+$GLOBALS['thumbnail']=7;
+$t->same(7,Frontend::social_image(1)['id'],'Shared social resolver prefers the featured attachment');
+$t->same('https://example.test/image-7.jpg',Frontend::social_image(1)['url'],'Shared social resolver returns actual featured URL');
+$t->same(8,Frontend::social_image(0)['id'],'Term preview uses site fallback instead of loop post');
+$GLOBALS['thumbnail']=99;
+$t->same(8,Frontend::social_image(1)['id'],'Missing featured attachment falls back to the site image');
+$GLOBALS['options'][Meta::OPTION_THUMBNAIL]=0;
+$t->same(['id'=>0,'url'=>'','alt'=>''],Frontend::social_image(1),'No image omits all image data');
 if (true) { class WPSEO_Frontend {} }
 $t->same(true, Compat::conflicting_seo_active(), 'Yoast class detection without version constant');
 $t->same('Other SEO title', Frontend::filter_document_title('Other SEO title'), 'Conflicting SEO title unchanged');

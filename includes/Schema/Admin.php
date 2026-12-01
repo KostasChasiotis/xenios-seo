@@ -10,6 +10,7 @@ use XeniosSEO\Schema\Enums\ValueTransformer;
 /** Admin-only schema authoring. A mapping can intentionally publish mapped values. */
 final class Admin
 {
+    private static $settingsHook = false;
     public static function init(): void {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_xseo_save_schemas', [self::class, 'saveSettings']);
@@ -17,18 +18,16 @@ final class Admin
         add_action('admin_post_xseo_import_schemas', [self::class, 'importSettings']);
         add_action('wp_ajax_xseo_schema_preview', [self::class, 'preview']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
-        add_action('add_meta_boxes', [self::class, 'postBox'], 10, 2);
         add_action('save_post', [self::class, 'savePost'], 20, 2);
-        add_action('current_screen', [self::class, 'termScreen']);
         add_action('edited_term', [self::class, 'saveTerm'], 20, 3);
     }
     public static function menu(): void {
-        add_options_page('Xenios SEO — Schema Mappings', 'Xenios SEO Schema', 'manage_options', 'xenios-seo-schema', [self::class, 'settings']);
+        self::$settingsHook = add_submenu_page('xenios-seo', 'Xenios SEO — Schema Mappings', 'Schema Settings', 'manage_options', 'xenios-seo-schema', [self::class, 'settings']);
     }
     public static function assets(string $hook): void {
         if (! current_user_can('manage_options')) { return; }
         $screen = get_current_screen();
-        if ($hook !== 'settings_page_xenios-seo-schema') {
+        if ($hook !== self::$settingsHook) {
             if (! $screen) { return; }
             if ($screen->base === 'post') {
                 $type = get_post_type_object($screen->post_type);
@@ -37,7 +36,7 @@ final class Admin
                 if (! Meta::supports_taxonomy($screen->taxonomy)) { return; }
             } else { return; }
         }
-        if ($hook !== 'settings_page_xenios-seo-schema' || self::queried('view') === 'edit' || (self::queried('view') === 'add' && self::queried('schema') !== '')) {
+        if ($hook !== self::$settingsHook || self::queried('view') === 'edit' || (self::queried('view') === 'add' && self::queried('schema') !== '')) {
             wp_enqueue_media();
             wp_enqueue_script('xseo-schema-admin', XSEO_URL . 'assets/schema-admin.js', ['media-editor'], XSEO_VERSION, true);
         }
@@ -50,7 +49,7 @@ final class Admin
         return isset($_GET[$key]) && is_string($_GET[$key]) ? wp_unslash($_GET[$key]) : '';
     }
     private static function url(array $args = []): string {
-        return add_query_arg(['page' => 'xenios-seo-schema'] + $args, admin_url('options-general.php'));
+        return add_query_arg(['page' => 'xenios-seo-schema'] + $args, admin_url('admin.php'));
     }
     public static function saveSettings(): void {
         if (! current_user_can('manage_options')) { wp_die('You cannot manage schema mappings.', '', ['response' => 403]); }
@@ -62,6 +61,9 @@ final class Admin
                 MappingRepository::all(), self::posted('xseo_schema_revision'), $operation, $id,
                 $operation === 'delete' ? [] : Config::decode(self::posted('xseo_schema_payload'))
             );
+            if (! hash_equals(MappingRepository::revision(MappingRepository::all()), self::posted('xseo_schema_revision'))) {
+                throw new \RuntimeException('Mappings changed in another session. Reload before saving.');
+            }
             MappingRepository::save($mappings);
         } catch (\Throwable $error) { wp_die(esc_html($error->getMessage()), 'Schema configuration not saved', ['back_link' => true, 'response' => 400]); }
         // Post/Redirect/Get: both creation and editing return to the saved mapping.
@@ -101,7 +103,6 @@ final class Admin
                     throw new \RuntimeException('Mappings changed in another session. Reload before importing.');
                 }
                 MappingRepository::save($plan['mappings']);
-                if (MappingRepository::all() !== $plan['mappings']) { throw new \RuntimeException('The saved configuration could not be verified. Reload the mapping list.'); }
             }
         } catch (\Throwable $error) {
             wp_die(esc_html($error->getMessage()), 'Schema import failed', ['back_link' => true, 'response' => 400]);
@@ -205,7 +206,7 @@ final class Admin
                 self::mappingForm(['id' => $id, 'name' => $labels[$slug], 'schema' => $slug, 'scope' => 'global', 'target' => '', 'enabled' => true, 'fields' => []], $mappings, 'add');
             } else {
                 self::heading('Add schema mapping');
-                echo '<form method="get" action="' . esc_url(admin_url('options-general.php')) . '"><input type="hidden" name="page" value="xenios-seo-schema"><input type="hidden" name="view" value="add">';
+                echo '<form method="get" action="' . esc_url(admin_url('admin.php')) . '"><input type="hidden" name="page" value="xenios-seo-schema"><input type="hidden" name="view" value="add">';
                 echo '<p><label for="xseo_schema_type">Schema type</label></p><select id="xseo_schema_type" name="schema" required><option value="">Choose a schema</option>';
                 foreach ($labels as $key => $label) { echo '<option value="' . esc_attr($key) . '">' . esc_html($label) . '</option>'; }
                 echo '</select> ';
@@ -287,26 +288,15 @@ final class Admin
         }
         echo '</tbody></table>';
     }
-    public static function postBox(string $type, $post): void {
-        $object = get_post_type_object($type);
-        if (! $object || ! $object->public || ! current_user_can('manage_options') || ! current_user_can('edit_post', $post->ID)) { return; }
-        add_meta_box('xseo_schema', 'Xenios SEO — Structured data', [self::class, 'postEditor'], $type, 'normal', 'default', ['__block_editor_compatible_meta_box' => true]);
-    }
     public static function postEditor($post): void {
         if (! current_user_can('manage_options') || ! current_user_can('edit_post', $post->ID)) { return; }
         $kind = get_option('show_on_front') === 'page' && (int) get_option('page_for_posts') === (int) $post->ID ? 'index' : 'post';
         self::localEditor($post, ['kind' => $kind, 'post' => $post, 'front' => get_option('show_on_front') === 'page' && (int) get_option('page_on_front') === (int) $post->ID]);
     }
-    public static function termScreen($screen): void {
-        if ($screen->base === 'term' && Meta::supports_taxonomy($screen->taxonomy)) {
-            add_action($screen->taxonomy . '_edit_form_fields', [self::class, 'termEditor']);
-        }
-    }
     public static function termEditor($term): void {
-        if (! current_user_can('manage_options') || ! current_user_can('edit_term', $term->term_id)) { return; }
-        echo '<tr class="form-field"><th scope="row">Xenios SEO — Structured data</th><td>';
+        if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy)
+            || ! current_user_can('manage_options') || ! current_user_can('edit_term', $term->term_id)) { return; }
         self::localEditor($term, ['kind' => 'term', 'term' => $term]);
-        echo '</td></tr>';
     }
     private static function localEditor($object, array $context): void {
         $id = $object instanceof \WP_Post ? 'post_' . $object->ID : 'term_' . $object->term_id;
@@ -343,7 +333,8 @@ final class Admin
         foreach (get_post_types(['public' => true], 'objects') as $type) { $types[$type->name] = $type->label; }
         $taxonomies = [];
         foreach (get_taxonomies(['public' => true], 'objects') as $tax) { if (Meta::supports_taxonomy($tax->name)) { $taxonomies[$tax->name] = $tax->label; } }
-        $state = ['mode' => $mode, 'mappings' => (object) $mappings, 'local' => (object) $local, 'central' => (object) $central, 'schemas' => $schemas,
+        $references = array_map(static fn($mapping) => ['name' => $mapping['name'], 'schema' => $mapping['schema']], $central);
+        $state = ['mode' => $mode, 'mappings' => (object) $mappings, 'local' => (object) $local, 'central' => (object) $references, 'schemas' => $schemas,
             'types' => $types, 'taxonomies' => $taxonomies, 'sources' => Config::SOURCES,
             'sourceFields' => ['post_field' => Config::POST_FIELDS, 'site_option' => Config::SITE_OPTIONS, 'author_field' => Config::AUTHOR_FIELDS, 'term_field' => Config::TERM_FIELDS, 'seo' => Config::SEO_FIELDS],
             'transforms' => array_map(fn($item) => $item->value, ValueTransformer::cases())];

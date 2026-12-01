@@ -27,14 +27,15 @@ final class SchemaManager
     public static function graph(array $mappings, array $context, ?callable $diagnostic = null): array {
         $resolver = new MappingResolver();
         $nodes = $resolved = $visiting = [];
-        $build = function (string $id) use (&$build, &$nodes, &$resolved, &$visiting, $mappings, $context, $resolver, $diagnostic): ?array {
+        $bytes = 64; // JSON-LD envelope and separators.
+        $build = function (string $id) use (&$build, &$nodes, &$resolved, &$visiting, &$bytes, $mappings, $context, $resolver, $diagnostic): ?array {
             if (array_key_exists($id, $resolved)) { return $resolved[$id]; }
             if (isset($visiting[$id]) || ! isset($mappings[$id]) || count($visiting) > 12) { return null; }
             $mapping = $mappings[$id];
-            $schema = SchemaRegistry::get($mapping['schema']);
-            if (! $schema) { if ($diagnostic) { $diagnostic($id, ['Schema definition is unavailable.']); } return null; }
             $visiting[$id] = true;
             try {
+                $schema = SchemaRegistry::get($mapping['schema']);
+                if (! $schema) { if ($diagnostic) { $diagnostic($id, ['Schema definition is unavailable.']); } return $resolved[$id] = null; }
                 // A reference is resolved only from a valid, active mapping of the expected schema.
                 $data = $resolver->resolve($mapping['fields'], $schema::blueprint()->fields, $context,
                     function ($target, $expected) use (&$build, $mappings) {
@@ -58,15 +59,24 @@ final class SchemaManager
                 $base = $siteWide ? home_url('/') : ($context['identity'] ?: $context['url']);
                 if (! empty($node['@id']) && empty($node['url'])) { $node['url'] = $node['@id']; }
                 $node['@id'] = explode('#', (string) $base, 2)[0] . '#xseo-' . $id;
+                $encoded = Renderer::encode($node);
+                if (! is_string($encoded) || $bytes + strlen($encoded) + 1 > Renderer::MAX_GRAPH_BYTES) {
+                    if ($diagnostic) { $diagnostic($id, ['Schema omitted: graph exceeds the 2 MiB output limit or could not be encoded.']); }
+                    return $resolved[$id] = null;
+                }
+                $bytes += strlen($encoded) + 1;
                 $nodes[$id] = $node;
                 return $resolved[$id] = ['data' => $data, 'node' => $node];
+            } catch (\OverflowException $error) {
+                if ($diagnostic) { $diagnostic($id, [$error->getMessage()]); }
+                return $resolved[$id] = null;
             } catch (\Throwable $error) {
                 // A malformed mapping or extension must not break the public page.
                 if ($diagnostic) { $diagnostic($id, ['Schema resolution failed or exceeded its limit.']); }
                 return $resolved[$id] = null;
             } finally { unset($visiting[$id]); }
         };
-        foreach ($mappings as $id => $mapping) { $build($id); }
+        foreach ($mappings as $id => $mapping) { $build((string) $id); }
         return array_values($nodes);
     }
 }

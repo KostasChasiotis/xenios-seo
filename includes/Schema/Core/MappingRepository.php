@@ -13,9 +13,16 @@ final class MappingRepository
         return is_array($value) ? $value : [];
     }
     public static function save(array $mappings): void {
-        if ($mappings === []) { delete_option(self::OPTION); return; }
-        update_option(self::OPTION, $mappings, false);
-        if (function_exists('wp_set_option_autoload')) { wp_set_option_autoload(self::OPTION, false); }
+        if ($mappings === []) {
+            delete_option(self::OPTION);
+            if (get_option(self::OPTION, null) !== null) { throw new \RuntimeException('Schema configuration could not be cleared.'); }
+            return;
+        } else {
+            update_option(self::OPTION, $mappings, false);
+            if (function_exists('wp_set_option_autoload')) { wp_set_option_autoload(self::OPTION, false); }
+        }
+        // Core may return false for unchanged values as well as failed writes.
+        if (self::all() !== $mappings) { throw new \RuntimeException('The saved schema configuration could not be verified. Reload before retrying.'); }
     }
     public static function revision(array $mappings): string {
         return hash('sha256', serialize($mappings));
@@ -44,7 +51,7 @@ final class MappingRepository
             throw new \InvalidArgumentException('The schema type of an existing mapping cannot be changed.');
         }
         $current[$id] = $validated[$id];
-        if (count($current) > 100 || strlen(json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) > Config::MAX_BYTES) {
+        if (count($current) > 100 || strlen(json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)) > Config::MAX_BYTES) {
             throw new \InvalidArgumentException('Schema configuration is too large (maximum 100 mappings and 512 KiB).');
         }
         return $current;
@@ -56,11 +63,18 @@ final class MappingRepository
     }
     public static function saveLocal($object, array $value): void {
         if ($object instanceof \WP_Post) {
-            if ($value === []) { delete_post_meta($object->ID, self::META); }
-            else { update_post_meta($object->ID, self::META, wp_slash($value)); }
+            $kind = 'post'; $id = $object->ID;
         } elseif ($object instanceof \WP_Term) {
-            if ($value === []) { delete_term_meta($object->term_id, self::META); }
-            else { update_term_meta($object->term_id, self::META, wp_slash($value)); }
+            $kind = 'term'; $id = $object->term_id;
+        } else { throw new \InvalidArgumentException('Invalid content for schema overrides.'); }
+        if ($value === []) {
+            if ($kind === 'post') { delete_post_meta($id, self::META); }
+            else { delete_term_meta($id, self::META); }
+            if (metadata_exists($kind, $id, self::META)) { throw new \RuntimeException('Schema overrides could not be cleared.'); }
+        } else {
+            if ($kind === 'post') { update_post_meta($id, self::META, wp_slash($value)); }
+            else { update_term_meta($id, self::META, wp_slash($value)); }
+            if (self::local($object) !== $value) { throw new \RuntimeException('The saved schema overrides could not be verified.'); }
         }
     }
     public static function matches(array $mapping, array $context): bool {
@@ -77,22 +91,27 @@ final class MappingRepository
             default => false,
         };
     }
+    /** Cheap stored-record guard; full blueprint validation belongs to writes. */
+    private static function usable(mixed $mapping): bool {
+        return is_array($mapping) && is_string($mapping['id'] ?? null) && is_string($mapping['schema'] ?? null)
+            && is_string($mapping['scope'] ?? null) && is_string($mapping['name'] ?? null) && is_array($mapping['fields'] ?? null);
+    }
     /** Preserve mapping identity instead of merging unrelated schemas by type. */
     public static function effective(array $mappings, array $local, array $context): array {
         $result = [];
         foreach ($mappings as $mapping) {
-            if (! is_array($mapping) || ! self::matches($mapping, $context)) { continue; }
+            if (! self::usable($mapping) || ! self::matches($mapping, $context)) { continue; }
             $id = $mapping['id'];
-            $override = $local[$id] ?? [];
+            $override = is_array($local[$id] ?? null) ? $local[$id] : [];
             if (($override['action'] ?? '') === 'disable') { continue; }
-            if (($override['action'] ?? '') === 'replace' && isset($override['mapping']) && $override['mapping']['schema'] === $mapping['schema']) {
+            if (($override['action'] ?? '') === 'replace' && self::usable($override['mapping'] ?? null) && $override['mapping']['id'] === $id && $override['mapping']['schema'] === $mapping['schema']) {
                 $mapping['fields'] = $override['mapping']['fields'];
                 $mapping['local'] = true;
             }
             $result[$id] = $mapping;
         }
         foreach ($local as $id => $entry) {
-            if (($entry['action'] ?? '') === 'add' && isset($entry['mapping']) && ! isset($mappings[$id]) && ! isset($result[$id])) {
+            if (is_array($entry) && ($entry['action'] ?? '') === 'add' && self::usable($entry['mapping'] ?? null) && $entry['mapping']['id'] === (string) $id && ! isset($mappings[$id]) && ! isset($result[$id])) {
                 $result[$id] = $entry['mapping'] + ['local' => true];
             }
         }

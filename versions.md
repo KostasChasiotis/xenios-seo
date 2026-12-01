@@ -1,5 +1,24 @@
 # Xenios SEO versions
 
+## 1.4.0 — admin navigation and unified content editor
+
+- Move existing SEO and Schema settings to the primary Xenios SEO menu, with supplied 20px transparent SVG and old Settings GET bookmark redirects. Preserve settings and schema page slugs, form actions, capabilities and mapping revisions.
+- Consolidate the Classic/Gutenberg metabox and native term UI into one editor. Administrators have SEO and Schema tabs; ordinary authorized editors retain SEO only. Remove the separate Gutenberg REST sidebar, retain post REST registration and use the existing native form save hooks for both panels.
+- Add live Google, Meta and X/Twitter illustrative previews, shared frontend description/image fallbacks, accessible tab controls, and clear action. No preview persistence or new frontend assets. Saved body/permalink fallbacks update after saving; unsaved media selection may use WordPress core REST attachment reads.
+
+Verification: 205 metadata + 712 schema/unit checks (917 total), Node editor suites and standalone Chromium at 1050/390px with generated PHP markup and mocked core/schema controls, PHP/JS syntax and package checks. Real WordPress integration cases added for menu routes, legacy redirects, permission boundaries and combined form saves. Docker and live WordPress/Gutenberg verification pending. User confirmed all v1.3.1 tests pass.
+
+## 1.3.1 — security, performance and architecture hardening
+
+- Omit Xenios SEO meta from core REST non-edit responses for protected/non-public content; retain authorized edit access and public metadata. Align singular head and preview sample restrictions with supported contexts.
+- Filter ACF flexible-content layouts through their registered subfield definitions, block nested password fields and unknown layouts, preserve valid raw-key paths, and fail closed for compound fields without definitions.
+- Bound dynamic source processing, scalar lists and encoded graph output; reject malformed numeric boolean values. Normalize numeric mapping IDs and ignore malformed stored mapping records. Preserve reference integrity when an oversized node is omitted.
+- Verify central and local mapping writes and clears through WordPress APIs; enforce normalized local configuration size. Existing optimistic revision checks are not transactional locking.
+- Index registry class names and cache reference choices for the current class list, invalidating on changes to the extension filter; instances remain fresh. Include only central reference names/types in editor state instead of duplicating full definitions. No database changes or persistent cache.
+- Source-level review and residual limitations: `docs/security-review.md`. No new schema types or automatic relationships.
+
+Verification: 198 metadata + 702 schema PHP checks (900 total), Node editor suites, syntax and production package checks passed locally. New real WordPress integration regressions added; Docker and live verification remain pending.
+
 ## 1.3.0 — mapping workflow and additional schemas
 
 - Save add/edit mappings and return to the saved mapping edit screen, with a refreshed revision and success notice. Delete continues to return to the list.

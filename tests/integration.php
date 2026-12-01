@@ -228,6 +228,24 @@ ob_start(); Admin::render_metabox(get_post($fixture_id)); $metabox = ob_get_clea
 $t->check(strpos($metabox, 'id="xseo_use_placeholder"') !== false && strpos($metabox, 'xseo_title_counter') !== false && strpos($metabox, 'xseo_desc_counter') !== false, 'Classic UI contains placeholder button and counters');
 $t->check(strpos($metabox, 'id="xseo_canonical"') !== false && strpos($metabox, 'id="xseo_noindex"') !== false, 'Classic UI contains canonical and noindex controls');
 $t->check(strpos($metabox, 'xseo_thumbnail_id') === false, 'No redundant classic image field');
+$t->same(1, substr_count($metabox, 'class="xseo-content-editor"'), 'One native SEO and Schema editor');
+$t->check(str_contains($metabox,'data-xseo-panel="editor:schema"') && str_contains($metabox,'xseo_schema_nonce'), 'Schema controls and nonce are inside unified metabox');
+$t->check(str_contains($metabox,'data-xseo-panel="preview:google"') && str_contains($metabox,'data-xseo-panel="preview:meta"') && str_contains($metabox,'data-xseo-panel="preview:twitter"'), 'All three preview platforms rendered');
+preg_match('~<script type="application/json" class="xseo-content-state">(.*?)</script>~s',$metabox,$snippet_match);
+$snippet_state=json_decode($snippet_match[1]??'null',true);
+$t->same(wp_get_attachment_image_url($featured,'full'),$snippet_state['image']??null,'Preview state shares frontend featured image');
+$t->same(wp_get_attachment_image_url($default,'full'),$snippet_state['fallbackImage']??null,'Preview state supplies fallback image for unsaved featured-image removal');
+$t->same(get_permalink($fixture_id),$snippet_state['url']??null,'Preview state uses saved permalink');
+$editor_id=wp_insert_user(['user_login'=>'xseo-editor','user_pass'=>wp_generate_password(),'role'=>'editor']);
+if (is_wp_error($editor_id)) throw new RuntimeException($editor_id->get_error_message());
+wp_set_current_user($editor_id);
+ob_start();Admin::render_metabox(get_post($fixture_id));$limited_box=ob_get_clean();
+$t->check(str_contains($limited_box,'id="xseo_title"') && !str_contains($limited_box,'xseo_schema_nonce') && !str_contains($limited_box,'data-xseo-panel="editor:schema"'),'Editor role has SEO fields but no administrator-only schema controls');
+wp_set_current_user($subscriber);
+ob_start();Admin::render_metabox(get_post($fixture_id));$denied_box=ob_get_clean();
+$t->same('',$denied_box,'Unauthorized post editor exposes neither tab');
+wp_set_current_user($admin->ID);
+
 
 // Guard the test parser itself against the native core format and variations.
 // A URL may use numeric entities (esc_url) or named entities (esc_attr).
@@ -279,6 +297,19 @@ $protected = fixture(['post_title' => 'Protected fixture', 'post_content' => 'Pr
 update_post_meta($protected, Meta::KEY_DESCRIPTION, 'Confidential SEO description');
 $http = http_head(get_permalink($protected));
 $t->check(strpos($http, 'Confidential SEO description') === false && strpos($http, 'Private text') === false && strpos($http, 'property="og:title"') === false, 'Protected content never exposed in SEO head');
+wp_set_current_user(0);
+$privacy_request = new WP_REST_Request('GET', '/wp/v2/posts/' . $protected);
+$privacy_request->set_query_params(['context'=>'view','_fields'=>'id,meta']);
+$privacy_response = rest_do_request($privacy_request);
+$t->same(200,$privacy_response->get_status(),'Public protected-post REST representation available');
+$t->check(!isset($privacy_response->get_data()['meta'][Meta::KEY_DESCRIPTION]),'Anonymous REST response omits protected SEO metadata');
+$privacy_request = new WP_REST_Request('GET', '/wp/v2/posts/' . $fixture_id);
+$privacy_request->set_query_params(['context'=>'view','_fields'=>'id,meta']);
+$t->same('REST Title',rest_do_request($privacy_request)->get_data()['meta'][Meta::KEY_TITLE]??null,'Public REST SEO fields remain available');
+wp_set_current_user($admin->ID);
+$privacy_request = new WP_REST_Request('GET', '/wp/v2/posts/' . $protected);
+$privacy_request->set_query_params(['context'=>'edit','_fields'=>'id,meta']);
+$t->same('Confidential SEO description',rest_do_request($privacy_request)->get_data()['meta'][Meta::KEY_DESCRIPTION]??null,'Authorized Gutenberg edit still receives protected metadata');
 
 // Taxonomy metadata: native edit form, permissions, storage and real HTTP archives.
 // CLI does not run Admin::init automatically; register its hooks explicitly here.
@@ -317,6 +348,10 @@ ob_start(); do_action('category_edit_form_fields', get_term($category_id, 'categ
 $t->check(strpos($term_ui, 'SEO category - Xenios Test') !== false && strpos($term_ui, 'id="xseo_use_placeholder"') !== false && strpos($term_ui, 'xseo_title_counter') !== false && strpos($term_ui, 'xseo_desc_counter') !== false, 'Term editor renders placeholder and counters');
 $t->check(strpos($term_ui, 'name="xseo_term_nonce"') !== false && strpos($term_ui, 'id="xseo_canonical"') !== false && strpos($term_ui, 'id="xseo_noindex"') !== false, 'Term editor renders canonical, noindex and term nonce');
 $t->check(strpos($term_ui, 'xseo_thumbnail_id') === false, 'No separate term image field');
+$t->same(1,substr_count($term_ui,'class="xseo-content-editor"'),'Single native term editor');
+$t->check(str_contains($term_ui,'data-xseo-panel="editor:schema"') && str_contains($term_ui,'xseo_schema_nonce'),'Term schema editor is nested within the SEO row');
+$t->check(str_contains($term_ui,'data-xseo-panel="preview:twitter"'),'Native term editor includes social previews');
+
 $http = http_head($category_url);
 $t->check(strpos($http, '<title>SEO category - Xenios Test</title>') !== false, 'Category HTTP default title');
 $t->check(contains_meta($http, 'name', 'description', 'Category description & details.'), 'Category HTTP description fallback');
@@ -531,6 +566,21 @@ $schema_central = $schema_config::mappings([$schema_org,$schema_product,$schema_
 $schema_repo::save($schema_central);
 $t->same($schema_central, $schema_repo::all(), 'Schema mapping option round-trips through WordPress');
 $t->check(! array_key_exists($schema_repo::OPTION, wp_load_alloptions()), 'Schema mapping option is non-autoloaded');
+$rejected_save = $schema_central;
+$rejected_save['org-http1']['name'] = 'Rejected by storage filter';
+$reject_option_update = static fn($new, $old) => $old;
+add_filter('pre_update_option_' . $schema_repo::OPTION, $reject_option_update, 10, 2);
+try { $schema_repo::save($rejected_save); $t->check(false, 'Rejected WordPress option write fails explicitly'); }
+catch (RuntimeException $e) { $t->check(true, 'Rejected WordPress option write fails explicitly'); }
+remove_filter('pre_update_option_' . $schema_repo::OPTION, $reject_option_update, 10);
+$t->same($schema_central, $schema_repo::all(), 'Failed central write preserves existing mappings');
+$schema_repo::save($schema_central); // Core returns false on unchanged values; this is not a failure.
+$reject_meta_update = static fn($check, $id, $key) => $key === $schema_repo::META ? false : $check;
+add_filter('update_post_metadata', $reject_meta_update, 10, 3);
+try { $schema_repo::saveLocal(get_post($schema_fixture_id), ['product-http'=>['action'=>'disable']]); $t->check(false, 'Rejected WordPress local write fails explicitly'); }
+catch (RuntimeException $e) { $t->check(true, 'Rejected WordPress local write fails explicitly'); }
+remove_filter('update_post_metadata', $reject_meta_update, 10);
+$t->check(!metadata_exists('post', $schema_fixture_id, $schema_repo::META), 'Failed override write creates no row');
 // The settings list and single editor are server-rendered; test against real WordPress admin helpers.
 $schema_get_before=$_GET;
 $_GET=[];ob_start();$schema_admin::settings();$schema_list_html=ob_get_clean();
@@ -582,6 +632,26 @@ function xseo_transfer_request(array $session, array $fields, ?string $json = nu
 $schema_transfer=\XeniosSEO\Schema\Core\MappingTransfer::class;
 $transfer_session=xseo_transfer_session((int)$admin->ID);
 $transfer_subscriber=xseo_transfer_session((int)$subscriber);
+// Verify the actual admin URLs, capability boundaries and the legacy settings redirects.
+$menu_get=static function(string $path,array $session): array {
+    $response=wp_remote_get(admin_url($path),['headers'=>['Cookie'=>$session['cookie']],'redirection'=>0,'timeout'=>25]);
+    if(is_wp_error($response))throw new RuntimeException($response->get_error_message());
+    return $response;
+};
+$settings_response=$menu_get('admin.php?page=xenios-seo',$transfer_session);
+$t->same(200,wp_remote_retrieve_response_code($settings_response),'Top-level SEO settings page opens');
+$settings_html=wp_remote_retrieve_body($settings_response);
+$t->check(str_contains($settings_html,'id="toplevel_page_xenios-seo"') && str_contains($settings_html,'SEO Settings') && str_contains($settings_html,'Schema Settings'),'Top-level Xenios SEO menu and both submenus appear');
+$t->check(str_contains($settings_html,'id="xseo_default_thumbnail_id"'),'Existing settings form retained');
+$schema_settings_response=$menu_get('admin.php?page=xenios-seo-schema&view=edit&mapping=product-http',$transfer_session);
+$t->same(200,wp_remote_retrieve_response_code($schema_settings_response),'New schema edit URL opens');
+$t->check(str_contains(wp_remote_retrieve_body($schema_settings_response),'xseo-schema-state'),'Existing mapping editor rendered at new URL');
+$legacy_response=$menu_get('options-general.php?page=xenios-seo-schema&view=edit&mapping=product-http',$transfer_session);
+$t->same(302,wp_remote_retrieve_response_code($legacy_response),'Legacy schema settings bookmark redirects');
+$legacy_target=(string)wp_remote_retrieve_header($legacy_response,'location');
+$t->check(str_contains($legacy_target,'admin.php?page=xenios-seo-schema') && str_contains($legacy_target,'mapping=product-http'),'Legacy bookmark retains mapping identifier');
+$t->check(wp_remote_retrieve_response_code($menu_get('admin.php?page=xenios-seo',$transfer_subscriber))>=400,'Subscriber cannot open settings page');
+
 $export_response=xseo_transfer_request($transfer_session,['action'=>'xseo_export_schemas','_wpnonce'=>$transfer_session['export']]);
 $t->same(200,wp_remote_retrieve_response_code($export_response),'Authorized HTTP JSON export succeeds');
 $t->check(str_contains((string)wp_remote_retrieve_header($export_response,'content-type'),'application/json'),'Export is JSON content');
@@ -753,6 +823,8 @@ foreach([$draft_preview_id,$protected] as $rejected_sample){
     $response=xseo_preview_request($transfer_session,array_merge($preview_fields,['sample'=>(string)$rejected_sample]));
     $t->same(400,$response['code'],'Preview rejects unpublished/protected sample '.$rejected_sample);
 }
+$t->same(400,xseo_preview_request($transfer_session,array_merge($preview_fields,['type'=>'page']))['code'],'Preview generation rejects post sample outside selected type');
+$t->same(400,xseo_preview_request($transfer_session,array_merge($preview_fields,['kind'=>'term','sample'=>(string)$category_id,'type'=>'post_tag']))['code'],'Preview generation rejects term outside selected taxonomy');
 $preview_term=xseo_preview_request($transfer_session,array_merge($preview_fields,['kind'=>'term','sample'=>(string)$category_id,'type'=>'category']));
 $t->same(array_values(schema_http_nodes($category_url)),$preview_term['body']['data']['graph']['@graph']??null,'Term preview uses actual frontend graph and scope');
 $t->same(null,$preview_term['body']['data']['selected']??null,'Post-type mapping is inapplicable to term sample');
@@ -866,6 +938,14 @@ $schema_repo::save($schema_central);
 // Native metabox uses the same data-driven editor for Classic and Gutenberg.
 ob_start(); $schema_admin::postEditor(get_post($schema_fixture_id)); $schema_ui = ob_get_clean();
 $t->check(strpos($schema_ui,'xseo-schema-state')!==false && strpos($schema_ui,'xseo_schema_nonce')!==false && strpos($schema_ui,'product-http')!==false, 'Post schema editor contains inherited mapping and nonce');
+$_POST=wp_slash(['xseo_meta_nonce'=>wp_create_nonce('xseo_meta_save'),'xseo_title'=>'Combined native form title','xseo_description'=>'Combined native form description','xseo_schema_nonce'=>wp_create_nonce('xseo_schema_post_'.$schema_fixture_id),'xseo_schema_payload'=>wp_json_encode(['product-http'=>['action'=>'disable']])]);
+Admin::save_metabox($schema_fixture_id,get_post($schema_fixture_id));
+$schema_admin::savePost($schema_fixture_id,get_post($schema_fixture_id));
+$_POST=[];
+$t->same('Combined native form title',get_post_meta($schema_fixture_id,Meta::KEY_TITLE,true),'Unified form saves SEO title');
+$t->same(['product-http'=>['action'=>'disable']],$schema_repo::local(get_post($schema_fixture_id)),'Same form saves hidden schema tab override');
+delete_post_meta($schema_fixture_id,Meta::KEY_TITLE);delete_post_meta($schema_fixture_id,Meta::KEY_DESCRIPTION);$schema_repo::saveLocal(get_post($schema_fixture_id),[]);
+
 $schema_replace = $schema_trip; $schema_replace['fields']['name']=$schema_static('Custom local trip');
 $schema_local = ['product-http'=>['action'=>'disable'],'trip-http1'=>['action'=>'replace','mapping'=>$schema_replace], 'local-http1'=>['action'=>'add','mapping'=>$schema_mapping('local-http1','person',['name'=>$schema_static('Local guide')])]];
 $_POST = wp_slash(['xseo_schema_nonce'=>wp_create_nonce('xseo_schema_post_'.$schema_fixture_id), 'xseo_schema_payload'=>wp_json_encode($schema_local)]);

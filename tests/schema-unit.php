@@ -22,12 +22,16 @@ $GLOBALS['acf'] = [
 ];
 $GLOBALS['acf_values'] = ['field_faq'=>[['field_q'=>'Where?', 'field_a'=>'<p>Meteora</p>', 'field_private'=>'secret'],['field_q'=>'When?', 'field_a'=>'Daily']], 'field_price'=>'55.50', 'field_route'=>[['field_stop'=>'Monastery','field_place'=>1],['field_stop'=>'Village','field_place'=>2]], 'field_secret'=>'secret'];
 function __($s,$d) { return $s; }
-function apply_filters($name,$value,...$args) { return $name==='xseo_schema_public_post_meta' ? ['public_price'] : $value; }
+function apply_filters($name,$value,...$args) {
+    if ($name==='xseo_schema_public_post_meta') { return ['public_price']; }
+    if ($name==='xseo_schema_classes' && isset($GLOBALS['registry_filter'])) { return ($GLOBALS['registry_filter'])($value); }
+    return $value;
+}
 function wp_strip_all_tags($s) { return strip_tags($s); }
 function wp_json_encode($value,$flags=0) { return json_encode($value,$flags); }
 function get_option($key,$default=false) { return $GLOBALS['options'][$key]??$default; }
-function update_option($key,$value,$autoload) { $GLOBALS['options'][$key]=$value; $GLOBALS['autoload']=$autoload; }
-function delete_option($key) { unset($GLOBALS['options'][$key]); }
+function update_option($key,$value,$autoload) { if (empty($GLOBALS['fail_schema_write'])) { $GLOBALS['options'][$key]=$value; $GLOBALS['autoload']=$autoload; } }
+function delete_option($key) { if (empty($GLOBALS['fail_schema_write'])) { unset($GLOBALS['options'][$key]); } }
 function wp_slash($value) { return $value; }
 function get_post_meta($id,$key,$single) { return $key==='public_price'?'20':($key===MappingRepository::META?($GLOBALS['local']??[]):'secret'); }
 function get_term_meta($id,$key,$single) { return $GLOBALS['term_local']??[]; }
@@ -297,7 +301,7 @@ $t->same(12,$normalizer->normalize('0012','integer'),'Leading zero integer strin
 $t->same(12,$normalizer->normalize('12.0','integer'),'Integral decimal count accepted');
 $t->same(null,$normalizer->normalize(true,'number'),'Boolean not treated as numeric rating');
 // Load native media only where a schema editor is actually rendered.
-define('XSEO_URL','https://example.test/plugin/');define('XSEO_VERSION','1.2.0');
+define('XSEO_URL','https://example.test/plugin/');define('XSEO_VERSION','1.4.0');define('XSEO_DIR',dirname(__DIR__).'/');
 function current_user_can($cap) { return $GLOBALS['schema_can_manage']??true; }
 function get_current_screen() { return $GLOBALS['schema_screen']??null; }
 function get_post_type_object($type) { return (object)['public'=>$type==='tour']; }
@@ -307,17 +311,38 @@ function wp_unslash($value) { return $value; }
 function wp_enqueue_media() { $GLOBALS['schema_assets'][]='media'; }
 function wp_enqueue_script($handle,$src,$deps,$version,$footer) { $GLOBALS['schema_assets'][]=[$handle,$deps]; }
 function wp_enqueue_style($handle,$src,$deps,$version) { $GLOBALS['schema_assets'][]=$handle; }
+function add_menu_page($title,$menu,$cap,$slug,$callback,$icon) { $GLOBALS['xseo_test_menu'][]=[$title,$menu,$cap,$slug,$callback,$icon];return 'toplevel_page_'.$slug; }
+function add_submenu_page($parent,$title,$menu,$cap,$slug,$callback='') { $GLOBALS['xseo_test_submenu'][]=[$parent,$title,$menu,$cap,$slug,$callback];return $parent===$slug?'toplevel_page_'.$slug:'xenios-seo_page_'.$slug; }
+function add_action($hook,$callback,$priority=10,$args=1) { $GLOBALS['xseo_test_actions'][]=[$hook,$callback,$priority,$args]; }
+function add_meta_box($id,$title,$callback,$screen,$context,$priority,$args) { $GLOBALS['xseo_test_boxes'][]=[$id,$title,$callback,$screen,$context,$priority,$args]; }
+require_once XSEO_DIR.'includes/Admin.php';
 $schemaAssets=\XeniosSEO\Schema\Admin::class;
+\XeniosSEO\Admin::init();$schemaAssets::init();
+$hooks=array_column($GLOBALS['xseo_test_actions'],0);
+$t->same(1,count(array_filter($hooks,fn($hook)=>$hook==='add_meta_boxes')),'Only one post metabox registration hook');
+$t->same(1,count(array_filter($hooks,fn($hook)=>$hook==='current_screen')),'Only one term editor registration hook');
+$t->check(!in_array('enqueue_block_editor_assets',$hooks,true),'No duplicate Gutenberg sidebar registration');
+\XeniosSEO\Admin::add_settings_page();$schemaAssets::menu();
+$t->same(['SEO Settings','Xenios SEO','manage_options','xenios-seo'],array_slice($GLOBALS['xseo_test_menu'][0],0,4),'Primary Xenios SEO menu uses the existing settings slug');
+$icon=$GLOBALS['xseo_test_menu'][0][5];
+$t->same('data:image/svg+xml;base64,'.base64_encode(file_get_contents(XSEO_DIR.'assets/menu-icon.svg')),$icon,'Menu uses supplied packaged SVG');
+$t->same(['SEO Settings','Schema Settings'],array_column($GLOBALS['xseo_test_submenu'],2),'Exactly two correctly labeled submenus');
+$t->same(['xenios-seo','xenios-seo-schema'],array_column($GLOBALS['xseo_test_submenu'],4),'Retain both existing page slugs');
+$t->same(['xenios-seo','xenios-seo'],array_column($GLOBALS['xseo_test_submenu'],0),'Both settings pages share the parent');
+\XeniosSEO\Admin::add_metabox('tour',new WP_Post());
+\XeniosSEO\Admin::add_metabox('private',new WP_Post());
+$t->same(['xseo_meta'],array_column($GLOBALS['xseo_test_boxes'],0),'One native box for public content; no private box');
+$t->same(['__block_editor_compatible_meta_box'=>true],$GLOBALS['xseo_test_boxes'][0][6],'Native unified metabox is Gutenberg compatible');
 $assetCheck=function($hook,$query,$screen=null,$can=true)use($schemaAssets){$_GET=$query;$GLOBALS['schema_screen']=$screen;$GLOBALS['schema_can_manage']=$can;$GLOBALS['schema_assets']=[];$schemaAssets::assets($hook);return $GLOBALS['schema_assets'];};
 $expectedAssets=['media',['xseo-schema-admin',['media-editor']],'xseo-schema-admin'];
-$t->same(['xseo-schema-admin'],$assetCheck('settings_page_xenios-seo-schema',[]),'Schema list does not load media or mapping JS');
-$t->same(['xseo-schema-admin'],$assetCheck('settings_page_xenios-seo-schema',['view'=>'add']),'Schema type selection does not load media');
-$t->same($expectedAssets,$assetCheck('settings_page_xenios-seo-schema',['view'=>'add','schema'=>'organization']),'New mapping editor loads native media and script dependency');
-$t->same($expectedAssets,$assetCheck('settings_page_xenios-seo-schema',['view'=>'edit']),'Existing mapping editor loads native media');
+$t->same(['xseo-schema-admin'],$assetCheck('xenios-seo_page_xenios-seo-schema',[]),'Schema list does not load media or mapping JS');
+$t->same(['xseo-schema-admin'],$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'add']),'Schema type selection does not load media');
+$t->same($expectedAssets,$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'add','schema'=>'organization']),'New mapping editor loads native media and script dependency');
+$t->same($expectedAssets,$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'edit']),'Existing mapping editor loads native media');
 $t->same($expectedAssets,$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'tour']),'Post override editor loads native media');
 $t->same($expectedAssets,$assetCheck('term.php',[],(object)['base'=>'term','taxonomy'=>'destination']),'Term override editor loads native media');
 $t->same([],$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'private']),'Private post screens do not load schema media');
-$t->same([],$assetCheck('settings_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
+$t->same([],$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
 $_GET=[];
 // v1.2: exercise the actual registry, configuration, resolution and graph assembly.
 $object = fn($children) => ['mode'=>'object','children'=>$children];
@@ -708,4 +733,80 @@ $t->same('image_list',array_column($allNewBlueprints['video_object']['fields'],n
 $allNew=Config::mappings([$eventRecord,$videoRecord,$rentalRecord,$destRecord,$mapping('profile-001','profile_page',$profileFields)]);
 $t->same($allNew,Config::mappings(json_decode(MappingTransfer::export($allNew),true)['mappings']),'All new mappings transfer without losing definitions');
 
+// Hardening regressions: numeric ID keys, registry invalidation, source privacy, resource limits and persistence.
+$numeric=$mapping('12345678','organization',['name'=>$static('Numeric ID')]);
+$numericConfig=Config::mappings([$numeric]);
+$t->same('https://example.test/#xseo-12345678',SchemaManager::graph($numericConfig,$context)[0]['@id']??null,'Numeric string mapping ID does not crash graph');
+$numericOverrides=Config::overrides(['12345678'=>['action'=>'disable']],$numericConfig);
+$t->same([],MappingRepository::effective($numericConfig,$numericOverrides,$context),'Numeric override key can disable inherited mapping');
+$t->same([],MappingRepository::effective([['enabled'=>true,'scope'=>'global']],['invalid01'=>['action'=>'add','mapping'=>['schema'=>'person']]],$context),'Malformed stored mapping records ignored');
+$numericRefs=SchemaRegistry::referenceSlugs('organization');
+$t->check(in_array('travel_agency',$numericRefs,true),'Registry initially includes TravelAgency');
+$GLOBALS['registry_filter']=static fn($classes)=>array_values(array_filter($classes,static fn($class)=>$class!==\XeniosSEO\Schema\Schemas\TravelAgency::class));
+$t->same(null,SchemaRegistry::get('travel_agency'),'Registry cache respects removed extension class');
+$t->check(!in_array('travel_agency',SchemaRegistry::referenceSlugs('organization'),true),'Reference choices invalidate when class list changes');
+unset($GLOBALS['registry_filter']);
+$t->same($numericRefs,SchemaRegistry::referenceSlugs('organization'),'Registry choices recover when filter is removed');
+$t->check(SchemaRegistry::get('organization')!==SchemaRegistry::get('organization'),'Registry does not reuse schema instances');
+$GLOBALS['acf']['flex']=['key'=>'field_flex','type'=>'flexible_content','layouts'=>[
+    ['name'=>'public_section','sub_fields'=>[['name'=>'label','key'=>'field_label','type'=>'text'],['name'=>'password','key'=>'field_password','type'=>'password'],['name'=>'group','key'=>'field_group','type'=>'group','sub_fields'=>[['name'=>'secret','key'=>'field_nested_password','type'=>'password'],['name'=>'visible','key'=>'field_visible','type'=>'text']]]]],
+]];
+$GLOBALS['acf_values']['field_flex']=[['acf_fc_layout'=>'public_section','field_label'=>'Visible','field_password'=>'secret','field_group'=>['field_nested_password'=>'secret','field_visible'=>'Public'],'undeclared'=>'secret'],['acf_fc_layout'=>'unknown_layout','secret'=>'secret']];
+$flexResolver=new SourceResolver();
+$flex=fn($path)=>$flexResolver->resolve(['type'=>'acf_field','field'=>'flex','path'=>$path],$context);
+$t->same('Visible',$flex('0.label'),'Flexible layout exposes declared public field names');
+$t->same('Visible',$flex('0.field_label'),'Legacy flexible layout raw-key paths still work');
+$t->same('Public',$flex('0.field_group.field_visible'),'Nested flexible raw-key paths preserved');
+foreach (['0.password','0.field_password','0.group.secret','0.field_group.field_nested_password','0.undeclared','1.secret'] as $path) { $t->same(null,$flex($path),'Flexible layout blocks password or undeclared data: '.$path); }
+$GLOBALS['acf']['clone_without_definitions']=['key'=>'field_clone','type'=>'clone'];$GLOBALS['acf_values']['field_clone']=['private'=>'secret'];
+$t->same(null,$flexResolver->resolve(['type'=>'acf_field','field'=>'clone_without_definitions','path'=>'private'],$context),'Clone without field definitions fails closed');
+$t->same(null,(new ValueNormalizer())->normalize(2,'boolean'),'Out-of-range numeric boolean not treated as false');
+$t->same(null,(new ValueNormalizer())->normalize('1.9','boolean'),'Fractional numeric boolean not coerced to true');
+$t->same(false,(new ValueNormalizer())->normalize(0,'boolean'),'Real false-valued amenity remains valid');
+$GLOBALS['acf']['large_value']=['key'=>'field_large','type'=>'text'];$GLOBALS['acf_values']['field_large']=str_repeat('x',ValueNormalizer::MAX_VALUE_BYTES+1);
+$oversized=$mapping('large-0001','organization',['name'=>$source('acf_field','large_value')]);
+$diagnostics=[];$diagnose=static function($id,$messages)use(&$diagnostics){$diagnostics[$id]=$messages;};
+$bounded=SchemaManager::graph(Config::mappings([$oversized,$numeric]),$context,$diagnose);
+$t->same(['Numeric ID'],array_column($bounded,'name'),'Oversized dynamic source omits its own mapping while preserving valid next mapping');
+$t->check(str_contains(implode(' ',$diagnostics['large-0001']??[]),'byte limit'),'Preview reports dynamic source byte limit');
+$largeUrls=array_map(static fn($i)=>'https://example.test/'.$i,range(1,ValueNormalizer::MAX_LIST_ITEMS+10));
+$listRecord=$mapping('list-00001','organization',['name'=>$static('Large list'),'sameAs'=>$static($largeUrls)]);
+$t->same(ValueNormalizer::MAX_LIST_ITEMS,count(SchemaManager::graph(Config::mappings([$listRecord]),$context)[0]['sameAs']??[]),'Scalar URL list is capped');
+// HTML hex escaping can expand a source string substantially; graph budget is measured after escaping.
+$largeGraph=[];
+for($i=1;$i<=12;$i++){ $largeGraph[]=$mapping('large-node-'.$i,'organization',['name'=>$static('Large '.$i),'description'=>$static(str_repeat('&',200000))]); }
+$largeGraph[]=$mapping('after-large','tourist_trip',['name'=>$static('Valid trip'),'provider'=>['mode'=>'reference','reference'=>'large-node-12']]);
+$diagnostics=[];$bounded=SchemaManager::graph(Config::mappings($largeGraph),$context,$diagnose);
+$t->check(strlen(Renderer::markup($bounded))<=Renderer::MAX_GRAPH_BYTES+100 && count($bounded)<count($largeGraph),'Encoded frontend graph is bounded');
+$t->check(str_contains(json_encode($diagnostics),'output limit'),'Graph overflow is reported by preview diagnostics');
+$tripAfter=array_column($bounded,null,'@type')['TouristTrip']??[];
+$t->check(($tripAfter['name']??null)==='Valid trip' && !isset($tripAfter['provider']),'Reference to graph-budget-omitted node is not emitted while independent trip survives');
+$t->same('',Renderer::markup([['@type'=>'Organization','name'=>str_repeat('&',Renderer::MAX_GRAPH_BYTES)]]),'Renderer refuses direct oversized output');
+$oversizedOverride=$mapping('oversize-local','organization',['name'=>$static(str_repeat('x',Config::MAX_BYTES))]);
+try { Config::overrides(['oversize-local'=>['action'=>'add','mapping'=>$oversizedOverride]],[]);$t->check(false,'Normalized local size limit enforced'); }
+catch(InvalidArgumentException $e) { $t->check(true,'Normalized local size limit enforced'); }
+MappingRepository::save($numericConfig);
+$GLOBALS['fail_schema_write']=true;
+try { MappingRepository::save($all);$t->check(false,'Failed central write is not reported as success'); }catch(RuntimeException $e){$t->check(true,'Failed central write is not reported as success');}
+try { MappingRepository::save([]);$t->check(false,'Failed central delete is not reported as success'); }catch(RuntimeException $e){$t->check(true,'Failed central delete is not reported as success');}
+$t->same($numericConfig,MappingRepository::all(),'Failed storage operation leaves existing mappings unchanged');
+MappingRepository::save($numericConfig); // No-op is valid even if WP returns false.
+$t->same($numericConfig,MappingRepository::all(),'Unchanged mapping save succeeds');
+unset($GLOBALS['fail_schema_write']);
+MappingRepository::save([]);
+function update_post_meta($id,$key,$value) { if (empty($GLOBALS['fail_local_write'])) { $GLOBALS['local']=$value; } }
+function update_term_meta($id,$key,$value) { if (empty($GLOBALS['fail_local_write'])) { $GLOBALS['term_local']=$value; } }
+function delete_post_meta($id,$key) { if (empty($GLOBALS['fail_local_write'])) { unset($GLOBALS['local']); } }
+function delete_term_meta($id,$key) { if (empty($GLOBALS['fail_local_write'])) { unset($GLOBALS['term_local']); } }
+function metadata_exists($kind,$id,$key) { return isset($GLOBALS[$kind==='post'?'local':'term_local']); }
+foreach ([new WP_Post(),new WP_Term()] as $obj) {
+    MappingRepository::saveLocal($obj,$numericOverrides);
+    $t->same($numericOverrides,MappingRepository::local($obj),'Local override save verified');
+    $GLOBALS['fail_local_write']=true;
+    try { MappingRepository::saveLocal($obj,[]);$t->check(false,'Failed local clear rejected'); }catch(RuntimeException $e){$t->check(true,'Failed local clear rejected');}
+    try { MappingRepository::saveLocal($obj,["12345678"=>["action"=>"replace","mapping"=>$numeric]]);$t->check(false,'Failed local update rejected'); }catch(RuntimeException $e){$t->check(true,'Failed local update rejected');}
+    unset($GLOBALS['fail_local_write']);
+    MappingRepository::saveLocal($obj,[]);
+    $t->same([],MappingRepository::local($obj),'Local clearing preserves sparse storage');
+}
 $t->finish();

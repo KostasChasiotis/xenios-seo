@@ -8,11 +8,10 @@ if (! defined('ABSPATH')) {
 
 class Admin
 {
+    private static $settings_hook = false;
     public static function init()
     {
-        // Gutenberg sidebar
-        add_action('enqueue_block_editor_assets', [__CLASS__, 'enqueue_editor_assets']);
-        // Classic metabox
+        // One native form for both Classic and Gutenberg.
         add_action('add_meta_boxes', [__CLASS__, 'add_metabox'], 10, 2);
         add_action('save_post', [__CLASS__, 'save_metabox'], 10, 2);
         // Native category, tag and custom taxonomy edit screens.
@@ -22,46 +21,61 @@ class Admin
         add_action('admin_menu', [__CLASS__, 'add_settings_page']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_action('admin_enqueue_scripts', [__CLASS__, 'maybe_enqueue_settings_media']);
-        add_action('load-settings_page_xenios-seo', [Meta::class, 'prepare_settings']);
+        add_action('admin_enqueue_scripts', [__CLASS__, 'enqueue_editor_assets']);
+        // Run before WordPress checks permission for the old Settings URL.
+        add_action('admin_menu', [__CLASS__, 'redirect_legacy_settings'], 1);
     }
 
-    public static function enqueue_editor_assets()
+    public static function enqueue_editor_assets($hook)
     {
         $screen = get_current_screen();
-        if (! $screen || ! self::supports_sidebar($screen->post_type)) {
+        if (! $screen) return;
+        if ($screen->base === 'post') {
+            $type = get_post_type_object($screen->post_type);
+            if (! $type || ! $type->public) return;
+        } elseif ($screen->base !== 'term' || ! Meta::supports_taxonomy($screen->taxonomy)) {
             return;
         }
-        wp_enqueue_script(
-            'xseo-admin',
-            XSEO_URL . 'assets/admin.js',
-            ['wp-plugins', 'wp-edit-post', 'wp-element', 'wp-components', 'wp-data', 'wp-core-data', 'wp-editor', 'wp-html-entities'],
-            XSEO_VERSION,
-            true
-        );
-        // Provide site name to JS for placeholders
-        wp_localize_script('xseo-admin', 'XSEO_VARS', [
-            'siteName' => Meta::site_name(),
-        ]);
+        // The block editor store supplies live title and featured-image changes.
+        $deps = $screen->is_block_editor() ? ['wp-data', 'wp-editor', 'wp-core-data', 'wp-html-entities'] : [];
+        wp_enqueue_script('xseo-admin', XSEO_URL . 'assets/admin.js', $deps, XSEO_VERSION, true);
+        wp_enqueue_style('xseo-admin', XSEO_URL . 'assets/admin.css', [], XSEO_VERSION);
     }
 
-    /** Enqueue media library only on our settings page */
     public static function maybe_enqueue_settings_media($hook)
     {
-        if ($hook !== 'settings_page_xenios-seo') {
-            return;
-        }
-        wp_enqueue_media(); // enables wp.media in the page
+        if (self::$settings_hook && $hook === self::$settings_hook) wp_enqueue_media();
     }
 
     public static function add_settings_page()
     {
-        add_options_page(
-            __('Xenios SEO', 'xenios-seo'),
-            __('Xenios SEO', 'xenios-seo'),
-            'manage_options',
-            'xenios-seo',
-            [__CLASS__, 'render_settings_page']
+        $icon_file = XSEO_DIR . 'assets/menu-icon.svg';
+        $svg = is_readable($icon_file) ? file_get_contents($icon_file) : false;
+        self::$settings_hook = add_menu_page(
+            __('SEO Settings', 'xenios-seo'), __('Xenios SEO', 'xenios-seo'),
+            'manage_options', 'xenios-seo', [__CLASS__, 'render_settings_page'],
+            $svg ? 'data:image/svg+xml;base64,' . base64_encode($svg) : 'dashicons-visibility'
         );
+        // No callback here: the parent already registers the same page callback.
+        add_submenu_page('xenios-seo', __('SEO Settings', 'xenios-seo'), __('SEO Settings', 'xenios-seo'),
+            'manage_options', 'xenios-seo');
+        if (self::$settings_hook) add_action('load-' . self::$settings_hook, [Meta::class, 'prepare_settings']);
+    }
+
+    /** Keep old Settings bookmarks working, without redirecting POST operations. */
+    public static function redirect_legacy_settings(): void
+    {
+        global $pagenow;
+        if ($pagenow !== 'options-general.php' || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'
+            || ! current_user_can('manage_options')) return;
+        $page = $_GET['page'] ?? '';
+        if (! in_array($page, ['xenios-seo', 'xenios-seo-schema'], true)) return;
+        $args = ['page' => $page];
+        foreach (['view', 'mapping', 'schema', 'updated', 'settings-updated', 'added', 'skipped', 'reset'] as $key) {
+            if (isset($_GET[$key]) && is_string($_GET[$key])) $args[$key] = sanitize_text_field(wp_unslash($_GET[$key]));
+        }
+        wp_safe_redirect(add_query_arg($args, admin_url('admin.php')));
+        exit;
     }
 
     public static function register_settings()
@@ -211,8 +225,8 @@ class Admin
     public static function render_settings_page()
     { ?>
         <div class="wrap">
-            <h1><?php echo esc_html__('Xenios SEO', 'xenios-seo'); ?></h1>
-            <p><a href="<?php echo esc_url(admin_url('options-general.php?page=xenios-seo-schema')); ?>"><?php echo esc_html__('Manage structured data mappings', 'xenios-seo'); ?></a></p>
+            <h1><?php echo esc_html__('Xenios SEO — SEO Settings', 'xenios-seo'); ?></h1>
+            <p><a href="<?php echo esc_url(admin_url('admin.php?page=xenios-seo-schema')); ?>"><?php echo esc_html__('Manage structured data mappings', 'xenios-seo'); ?></a></p>
             <form action="options.php" method="post">
                 <?php settings_fields('xseo');
                 do_settings_sections('xseo');
@@ -221,24 +235,12 @@ class Admin
         </div>
     <?php }
 
-    /** The REST sidebar requires a public post type with custom-fields support. */
-    private static function supports_sidebar($post_type): bool
-    {
-        $type = get_post_type_object($post_type);
-        return $type && $type->public && $type->show_in_rest && post_type_supports($post_type, 'custom-fields');
-    }
-
     public static function add_metabox($post_type, $post)
     {
         $type = get_post_type_object($post_type);
-        if (! $type || ! $type->public) {
-            return;
-        }
-        if (use_block_editor_for_post($post) && self::supports_sidebar($post_type)) {
-            return;
-        }
-        // Classic editor, including a block-editor CPT without REST meta support.
-        add_meta_box('xseo_meta', __('Xenios SEO', 'xenios-seo'), [__CLASS__, 'render_metabox'], $post_type, 'normal', 'default');
+        if (! $type || ! $type->public || ! current_user_can('edit_post', $post->ID)) return;
+        add_meta_box('xseo_meta', __('Xenios SEO', 'xenios-seo'), [__CLASS__, 'render_metabox'], $post_type,
+            'normal', 'default', ['__block_editor_compatible_meta_box' => true]);
     }
 
     public static function register_term_editor($screen)
@@ -251,82 +253,105 @@ class Admin
     public static function render_term_fields($term)
     {
         if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy)
-            || ! current_user_can('edit_term', $term->term_id)) {
-            return;
-        }
+            || ! current_user_can('edit_term', $term->term_id)) return;
         $id = $term->term_id;
         $link = get_term_link($term);
-        ?>
-        <tr class="form-field">
-            <th scope="row"><?php echo esc_html__('Xenios SEO', 'xenios-seo'); ?></th>
-            <td>
-                <?php
-                wp_nonce_field('xseo_term_save_' . $id, 'xseo_term_nonce');
-                self::render_fields(
-                    get_term_meta($id, Meta::KEY_TITLE, true),
-                    get_term_meta($id, Meta::KEY_DESCRIPTION, true),
-                    Meta::format_title($term->name),
-                    get_term_meta($id, Meta::KEY_CANONICAL, true),
-                    is_wp_error($link) ? '' : $link,
-                    Meta::sanitize_noindex(get_term_meta($id, Meta::KEY_NOINDEX, true)),
-                    'name',
-                    __('Leave empty to use the term archive URL. Paginated archives retain their own canonical URLs.', 'xenios-seo')
-                );
-                ?>
-            </td>
-        </tr>
-        <?php
+        echo '<tr class="form-field"><th scope="row">' . esc_html__('Xenios SEO', 'xenios-seo') . '</th><td>';
+        wp_nonce_field('xseo_term_save_' . $id, 'xseo_term_nonce');
+        self::open_editor('term', $id, current_user_can('manage_options'), is_wp_error($link) ? '' : $link,
+            Frontend::description_from_text($term->description));
+        self::render_fields(
+            get_term_meta($id, Meta::KEY_TITLE, true), get_term_meta($id, Meta::KEY_DESCRIPTION, true),
+            Meta::format_title($term->name), get_term_meta($id, Meta::KEY_CANONICAL, true),
+            is_wp_error($link) ? '' : $link, Meta::sanitize_noindex(get_term_meta($id, Meta::KEY_NOINDEX, true)),
+            __('Leave empty to use the term archive URL. Paginated archives retain their own canonical URLs.', 'xenios-seo')
+        );
+        self::render_preview();
+        self::close_editor($term, current_user_can('manage_options'));
+        echo '</td></tr>';
     }
 
     public static function render_metabox($post)
     {
+        if (! current_user_can('edit_post', $post->ID)) return;
         wp_nonce_field('xseo_meta_save', 'xseo_meta_nonce');
+        $schema = current_user_can('manage_options');
+        self::open_editor('post', (int) $post->ID, $schema, get_permalink($post->ID) ?: '', Frontend::fallback_post_description($post->ID));
         self::render_fields(
-            get_post_meta($post->ID, Meta::KEY_TITLE, true),
-            get_post_meta($post->ID, Meta::KEY_DESCRIPTION, true),
-            Meta::default_title($post->ID),
-            get_post_meta($post->ID, Meta::KEY_CANONICAL, true),
-            get_permalink($post->ID),
-            Meta::sanitize_noindex(get_post_meta($post->ID, Meta::KEY_NOINDEX, true)),
-            'title',
+            get_post_meta($post->ID, Meta::KEY_TITLE, true), get_post_meta($post->ID, Meta::KEY_DESCRIPTION, true),
+            Meta::default_title($post->ID), get_post_meta($post->ID, Meta::KEY_CANONICAL, true),
+            get_permalink($post->ID) ?: '', Meta::sanitize_noindex(get_post_meta($post->ID, Meta::KEY_NOINDEX, true)),
             __('Leave empty to use the default WordPress canonical URL.', 'xenios-seo')
         );
+        self::render_preview();
+        self::close_editor($post, $schema);
+    }
+
+    private static function open_editor(string $kind, int $id, bool $schema, string $url, string $description): void
+    {
+        $source = $kind === 'post' ? $id : 0;
+        $fallback = Frontend::social_image(0);
+        $image = $source ? Frontend::social_image($source) : $fallback;
+        $state = ['kind' => $kind, 'siteName' => Meta::site_name(), 'url' => $url, 'description' => $description,
+            'featuredId' => $source ? (int) get_post_thumbnail_id($source) : 0,
+            'image' => esc_url_raw($image['url'], ['http', 'https']),
+            'fallbackImage' => esc_url_raw($fallback['url'], ['http', 'https'])];
+        echo '<div class="xseo-content-editor"><script type="application/json" class="xseo-content-state">'
+            . wp_json_encode($state, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) . '</script>';
+        if ($schema) {
+            echo '<div class="xseo-tabs" data-xseo-tablist="editor" role="tablist" aria-label="' . esc_attr__('Xenios SEO settings', 'xenios-seo') . '" hidden>';
+            self::tab('editor', 'seo', __('SEO', 'xenios-seo'));
+            self::tab('editor', 'schema', __('Schema', 'xenios-seo'));
+            echo '</div>';
+        }
+        self::panel('editor', 'seo');
+    }
+
+    private static function tab(string $group, string $key, string $label): void
+    {
+        $id = 'xseo-' . $group . '-' . $key;
+        echo '<button type="button" role="tab" id="' . esc_attr($id . '-tab') . '" aria-controls="' . esc_attr($id . '-panel') . '" data-xseo-tab="' . esc_attr($key) . '">' . esc_html($label) . '</button>';
+    }
+
+    private static function panel(string $group, string $key): void
+    {
+        $id = 'xseo-' . $group . '-' . $key;
+        echo '<div id="' . esc_attr($id . '-panel') . '" data-xseo-panel="' . esc_attr($group . ':' . $key) . '">';
+    }
+
+    private static function close_editor($object, bool $schema): void
+    {
+        echo '</div>';
+        if ($schema) {
+            self::panel('editor', 'schema');
+            if ($object instanceof \WP_Term) \XeniosSEO\Schema\Admin::termEditor($object);
+            else \XeniosSEO\Schema\Admin::postEditor($object);
+            echo '</div>';
+        }
+        echo '</div>';
+    }
+
+    private static function render_preview(): void
+    {
+        echo '<section class="xseo-snippet-preview" hidden><h3>' . esc_html__('Preview', 'xenios-seo') . '</h3>';
+        echo '<div class="xseo-tabs" data-xseo-tablist="preview" role="tablist" aria-label="' . esc_attr__('Preview platform', 'xenios-seo') . '" hidden>';
+        self::tab('preview', 'google', 'Google');
+        self::tab('preview', 'meta', 'Meta');
+        self::tab('preview', 'twitter', 'X / Twitter');
+        echo '</div>';
+        self::panel('preview', 'google');
+        echo '<div class="xseo-google-card"><div class="xseo-preview-site"></div><div class="xseo-preview-url"></div><div class="xseo-preview-title"></div><div class="xseo-preview-description"></div></div></div>';
+        foreach (['meta', 'twitter'] as $platform) {
+            self::panel('preview', $platform);
+            echo '<div class="xseo-social-card xseo-social-' . esc_attr($platform) . '"><img class="xseo-preview-image" alt="" hidden><div class="xseo-preview-copy"><div class="xseo-preview-domain"></div><div class="xseo-preview-title"></div><div class="xseo-preview-description"></div></div></div></div>';
+        }
+        echo '<p class="description">' . esc_html__('Illustrative only. Search engines and social platforms may display different content. Empty descriptions use saved content; save the post or term to refresh that fallback. URLs reflect the saved permalink unless a canonical override is entered.', 'xenios-seo') . '</p></section>';
     }
 
     /** Shared native inputs for Classic Editor and term editing. */
-    private static function render_fields($title, $desc, $placeholder_title, $canonical, $canonical_placeholder, $noindex, $source_id, $canonical_help)
+    private static function render_fields($title, $desc, $placeholder_title, $canonical, $canonical_placeholder, $noindex, $canonical_help)
     {
     ?>
-        <style>
-            .xseo-row {
-                display: flex;
-                gap: 6px;
-                align-items: center;
-            }
-
-            .xseo-row input[type=text] {
-                flex: 1;
-                min-width: 0;
-            }
-
-            .xseo-counter {
-                font-size: 12px;
-                margin-top: 4px;
-            }
-
-            .xseo-ok {
-                color: #1f7a1f;
-            }
-
-            .xseo-warn {
-                color: #b26b00;
-            }
-
-            .xseo-bad {
-                color: #b00020;
-            }
-        </style>
-
         <div style="margin: 1em 0;">
             <label for="xseo_title"><strong><?php echo esc_html__('Meta Title', 'xenios-seo'); ?></strong></label><br />
         <div class="xseo-row">
@@ -358,55 +383,8 @@ class Admin
                 <?php echo esc_html__('Noindex (discourage search engines from indexing this page)', 'xenios-seo'); ?>
             </label>
         </div>
+        <button type="button" class="button" id="xseo_clear_fields"><?php echo esc_html__('Clear Custom Fields', 'xenios-seo'); ?></button>
 
-        <script>
-            (function() {
-                const titleInput = document.getElementById('xseo_title');
-                const descInput = document.getElementById('xseo_description');
-                const titleOut = document.getElementById('xseo_title_counter');
-                const descOut = document.getElementById('xseo_desc_counter');
-                const useBtn = document.getElementById('xseo_use_placeholder');
-                const postTitle = document.getElementById(<?php echo wp_json_encode($source_id); ?>);
-                const siteName = <?php echo wp_json_encode(Meta::site_name(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
-                if (postTitle) {
-                    const refresh = () => { titleInput.placeholder = [postTitle.value.trim(), siteName].filter(Boolean).join(' - '); };
-                    postTitle.addEventListener('input', refresh);
-                }
-
-                function cls(c, min, g, h) {
-                    if (c === 0) return 'xseo-warn';
-                    if (c > h) return 'xseo-bad';
-                    if (c < min || c > g) return 'xseo-warn';
-                    return 'xseo-ok';
-                }
-
-                function msg(c, min, g, h) {
-                    if (c > h) return c + ' chars • too long';
-                    if (c < min) return c + ' chars • short';
-                    if (c > g) return c + ' chars • long';
-                    return c + ' chars • good';
-                }
-
-                function update() {
-                    const t = Array.from(titleInput.value).length,
-                        d = Array.from(descInput.value).length;
-                    titleOut.className = 'xseo-counter ' + cls(t, 30, 65, 300);
-                    titleOut.textContent = msg(t, 30, 65, 300);
-                    descOut.className = 'xseo-counter ' + cls(d, 120, 160, 1000);
-                    descOut.textContent = msg(d, 120, 160, 1000);
-                }
-                if (useBtn) {
-                    useBtn.addEventListener('click', function() {
-                        titleInput.value = titleInput.placeholder || '';
-                        titleInput.dispatchEvent(new Event('input'));
-                        update();
-                    });
-                }
-                titleInput.addEventListener('input', update);
-                descInput.addEventListener('input', update);
-                update();
-            })();
-        </script>
 <?php
     }
 

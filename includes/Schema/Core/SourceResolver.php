@@ -8,6 +8,7 @@ use XeniosSEO\Meta;
 final class SourceResolver
 {
     private array $cache = [];
+    private int $remainingAcfItems = 20000;
     public function resolve(array $source, array $context, array $loop = []): mixed {
         $type = $source['type'] ?? '';
         $field = $source['field'] ?? '';
@@ -87,19 +88,44 @@ final class SourceResolver
         $value = get_field($field['key'], $object, false);
         return $this->cache[$key] = $this->acfValue($field, $value, 0);
     }
-    private function acfValue(array $field, mixed $value, int $depth): mixed {
-        if ($depth > 10 || ($field['type'] ?? '') === 'password') { return null; }
-        $subs = $field['sub_fields'] ?? [];
-        if (! is_array($value) || ! $subs) { return is_object($value) ? null : $value; }
-        $row = function (array $data) use ($subs, $depth): array {
-            $out = [];
-            foreach ($subs as $sub) {
-                $name = $sub['name'];
-                $out[$name] = $this->acfValue($sub, $data[$sub['key']] ?? $data[$name] ?? null, $depth + 1);
+    private function acfValue(array $field, mixed $value, int $depth, bool $preserveKeys = false): mixed {
+        if (--$this->remainingAcfItems < 0) { throw new \OverflowException('ACF source data exceeds its item limit.'); }
+        $type = $field['type'] ?? '';
+        if ($depth > 10 || $type === 'password') { return null; }
+        if (! is_array($value)) { return is_object($value) || in_array($type, ['group', 'repeater', 'clone', 'flexible_content'], true) ? null : $value; }
+        // Flexible content uses per-layout field definitions, not top-level
+        // sub_fields. Never pass unfiltered layout rows through to a mapping.
+        if ($type === 'flexible_content') {
+            $layouts = [];
+            foreach ($field['layouts'] ?? [] as $layout) {
+                if (is_array($layout) && is_string($layout['name'] ?? null)) { $layouts[$layout['name']] = $layout['sub_fields'] ?? []; }
             }
-            return $out;
-        };
-        if (($field['type'] ?? '') === 'repeater') { return array_map(fn($item) => is_array($item) ? $row($item) : [], array_slice(array_values($value), 0, 100)); }
-        return $row($value);
+            $rows = [];
+            foreach (array_slice($value, 0, 100) as $item) {
+                $name = is_array($item) ? ($item['acf_fc_layout'] ?? null) : null;
+                $rows[] = is_string($name) && isset($layouts[$name]) && is_array($layouts[$name])
+                    ? ['acf_fc_layout' => $name] + $this->acfRow($layouts[$name], $item, $depth, true) : [];
+            }
+            return $rows;
+        }
+        $subs = $field['sub_fields'] ?? [];
+        if (! is_array($subs) || ! $subs) {
+            // Compound fields with unavailable definitions cannot be safely traversed.
+            return in_array($type, ['group', 'repeater', 'clone'], true) ? null : $value;
+        }
+        if ($type === 'repeater') {
+            return array_map(fn($item) => is_array($item) ? $this->acfRow($subs, $item, $depth, $preserveKeys) : [], array_values(array_slice($value, 0, 100)));
+        }
+        return $this->acfRow($subs, $value, $depth, $preserveKeys);
+    }
+    private function acfRow(array $subs, array $data, int $depth, bool $preserveKeys): array {
+        $out = [];
+        foreach ($subs as $sub) {
+            if (! is_array($sub) || ! is_string($sub['name'] ?? null) || ! is_string($sub['key'] ?? null)) { continue; }
+            $name = $sub['name'];
+            $out[$name] = $this->acfValue($sub, $data[$sub['key']] ?? $data[$name] ?? null, $depth + 1, $preserveKeys);
+            if ($preserveKeys && array_key_exists($sub['key'], $data)) { $out[$sub['key']] = $out[$name]; }
+        }
+        return $out;
     }
 }

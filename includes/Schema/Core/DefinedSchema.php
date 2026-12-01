@@ -61,7 +61,7 @@ abstract class DefinedSchema extends Schema
                     $value = $items;
                 }
             } elseif ($type === T::TextList || $type === T::UrlList) {
-                $values = is_array($value) ? $value : [$value];
+                $values = is_array($value) ? array_slice($value, 0, ValueNormalizer::MAX_LIST_ITEMS) : [$value];
                 $value = array_values(array_unique(array_filter(array_map(static fn($v) => $field->enumeration
                     ? EnumValue::normalize($field->enumeration, $v) : $normalizer->normalize($v, $type === T::UrlList ? 'url' : 'text'), $values), static fn($v) => $v !== null && $v !== '')));
             } elseif ($field->enumeration !== null) {

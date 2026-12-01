@@ -70,6 +70,12 @@ use XeniosSEO\Schema\Schemas\CollectionPage;
  */
 final class SchemaRegistry
 {
+    // Cache class metadata, not schema instances or content. Reevaluate the
+    // extension filter and invalidate the index when its result changes.
+    private static ?array $filtered = null;
+    private static array $classes = [];
+    private static array $bySlug = [];
+    private static array $referenceCache = [];
     /**
      * Return all registered schema class names.
      *
@@ -137,7 +143,17 @@ final class SchemaRegistry
             CollectionPage::class,
         ];
         $classes = apply_filters('xseo_schema_classes', $classes);
-        return array_values(array_filter(is_array($classes) ? $classes : [], static fn($class) => is_string($class) && is_subclass_of($class, Schema::class)));
+        $classes = is_array($classes) ? $classes : [];
+        if (self::$filtered !== $classes) {
+            $valid = array_values(array_filter($classes, static fn($class) => is_string($class) && is_subclass_of($class, Schema::class)));
+            $index = [];
+            foreach ($valid as $class) { $index[$class::slug()] ??= $class; }
+            self::$filtered = $classes;
+            self::$classes = $valid;
+            self::$bySlug = $index;
+            self::$referenceCache = [];
+        }
+        return self::$classes;
     }
 
     /** Match a schema or its subtype, including the two explicit union objects. */
@@ -167,7 +183,8 @@ final class SchemaRegistry
 
     public static function referenceSlugs(string $expected): array
     {
-        return array_values(array_map(static fn($class) => $class::slug(), array_filter(self::adminSelectable(), static fn($class) => self::accepts($expected, $class::slug()))));
+        self::all();
+        return self::$referenceCache[$expected] ??= array_values(array_map(static fn($class) => $class::slug(), array_filter(self::adminSelectable(), static fn($class) => self::accepts($expected, $class::slug()))));
     }
 
     /**
@@ -226,12 +243,8 @@ final class SchemaRegistry
      */
     public static function get(string $slug): ?Schema
     {
-        foreach (self::all() as $class) {
-            if ($class::slug() === $slug) {
-                return new $class();
-            }
-        }
-
-        return null;
+        self::all();
+        $class = self::$bySlug[$slug] ?? null;
+        return $class !== null ? new $class() : null;
     }
 }

@@ -44,7 +44,7 @@ final class Config
         if (count($input) > 100) { throw new InvalidArgumentException('Too many local mappings.'); }
         $result = [];
         foreach ($input as $id => $entry) {
-            $id = self::id($id);
+            $id = self::id((string) $id); // PHP coerces numeric JSON object keys to integers.
             if (! is_array($entry)) { throw new InvalidArgumentException('Invalid override.'); }
             $action = $entry['action'] ?? '';
             if (in_array($action, ['disable', 'replace'], true) && ! isset($central[$id])) { continue; } // Removed central mappings no longer apply.
@@ -54,6 +54,9 @@ final class Config
             if ($action === 'replace' && (! isset($central[$id]) || $central[$id]['schema'] !== $mapping['schema'])) { throw new InvalidArgumentException('Override does not match its inherited schema.'); }
             if ($action === 'add' && isset($central[$id])) { throw new InvalidArgumentException('Local mapping ID already exists.'); }
             $result[$id] = ['action' => $action, 'mapping' => $mapping];
+        }
+        if (strlen(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)) > self::MAX_BYTES) {
+            throw new InvalidArgumentException('Schema overrides exceed 512 KiB.');
         }
         return $result;
     }

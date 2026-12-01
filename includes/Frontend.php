@@ -19,7 +19,7 @@ class Frontend
     /** Do not publish metadata for previews, protected or non-public content. */
     private static function public_post_id(): int
     {
-        if (Compat::conflicting_seo_active() || ! is_singular() || is_preview()) {
+        if (Compat::conflicting_seo_active() || ! is_singular() || is_preview() || is_search() || is_feed() || is_404() || is_embed()) {
             return 0;
         }
         $post = get_queried_object();
@@ -131,17 +131,21 @@ class Frontend
             }
             $id = $kind === 'homepage' ? $home : $index;
             $kind = 'post';
+            $type = '';
             if (! $id) { return null; }
         }
         if ($kind === 'post' && $id > 0) {
             $object = get_post($id);
-            if (! $object instanceof \WP_Post || ! is_post_publicly_viewable($object) || $object->post_password !== '' || ! current_user_can('read_post', $id)) { return null; }
+            if (! $object instanceof \WP_Post || $object->post_type === 'attachment' || $object->post_status !== 'publish'
+                || ! is_post_publicly_viewable($object) || $object->post_password !== '' || ! current_user_can('read_post', $id)) { return null; }
+            $postType = get_post_type_object($object->post_type);
+            if (! $postType || ! $postType->public || ($type !== '' && $type !== $object->post_type)) { return null; }
             if ($static && $id === $index && $object->post_type === 'page') { return self::content_schema_context(0, null, $id, false, 1, true); }
             return self::content_schema_context($id, null, null, $static && $id === $home, 1, true);
         }
         if ($kind === 'term' && $id > 0) {
             $term = get_term($id);
-            if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy) || ! current_user_can('edit_term', $id)) { return null; }
+            if (! $term instanceof \WP_Term || ! Meta::supports_taxonomy($term->taxonomy) || ($type !== '' && $type !== $term->taxonomy) || ! current_user_can('edit_term', $id)) { return null; }
             return self::content_schema_context(0, $term, null, false, 1, true);
         }
         if ($kind === 'archive') {
@@ -298,6 +302,12 @@ class Frontend
             return $custom;
         }
 
+        return self::fallback_post_description($post_id);
+    }
+
+    /** Shared with the admin preview; custom meta is intentionally excluded. */
+    public static function fallback_post_description($post_id): string
+    {
         foreach (['post_excerpt', 'post_content'] as $field) {
             $text = (string) get_post_field($field, $post_id, 'raw');
             if ($text === '') {
@@ -311,7 +321,7 @@ class Frontend
         return '';
     }
 
-    private static function description_from_text($text): string
+    public static function description_from_text($text): string
     {
         $text = strip_shortcodes((string) $text);
         // Retain word boundaries between HTML blocks and remove block comments.
@@ -348,6 +358,19 @@ class Frontend
         }
     }
 
+    /** Resolve the featured image, then the site fallback, for both output and preview. */
+    public static function social_image(int $source_id): array
+    {
+        $thumb_id = $source_id ? (int) get_post_thumbnail_id($source_id) : 0;
+        $thumb_url = $thumb_id ? wp_get_attachment_image_url($thumb_id, 'full') : false;
+        if (! $thumb_url) {
+            $thumb_id = (int) get_option(Meta::OPTION_THUMBNAIL, 0);
+            $thumb_url = $thumb_id ? wp_get_attachment_image_url($thumb_id, 'full') : false;
+        }
+        $alt = $thumb_url ? Meta::plain_text(get_post_meta($thumb_id, '_wp_attachment_image_alt', true)) : '';
+        return ['id' => $thumb_url ? $thumb_id : 0, 'url' => $thumb_url ?: '', 'alt' => $alt];
+    }
+
     public static function render_head_meta()
     {
         $post_id = self::public_post_id();
@@ -367,13 +390,9 @@ class Frontend
             echo '<link rel="canonical" href="' . esc_url($canonical) . '" />' . "\n";
         }
         $source_id = $post_id ?: $index_id;
-        $thumb_id = $source_id ? (int) get_post_thumbnail_id($source_id) : 0;
-        $thumb_url = $thumb_id ? wp_get_attachment_image_url($thumb_id, 'full') : false;
-        if (! $thumb_url) {
-            $thumb_id = (int) get_option(Meta::OPTION_THUMBNAIL, 0);
-            $thumb_url = $thumb_id ? wp_get_attachment_image_url($thumb_id, 'full') : false;
-        }
-        $alt = $thumb_url ? Meta::plain_text(get_post_meta($thumb_id, '_wp_attachment_image_alt', true)) : '';
+        $image = self::social_image((int) $source_id);
+        $thumb_url = $image['url'];
+        $alt = $image['alt'];
 
         self::tag('name', 'description', $desc);
         self::tag('property', 'og:type', ! $post_id || is_front_page() || get_post_type($post_id) !== 'post' ? 'website' : 'article');
