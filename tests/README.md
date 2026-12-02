@@ -33,6 +33,12 @@ v1.6.0 adds real WordPress tests for native sitemap counts and pages, noindex/ca
 
 v1.7.0 adds `redirect-unit.php` (109 local checks), `redirect-admin-flow.cjs`, and real WordPress integration cases for redirect table installation, permissions, HTTP routing, protected requests, loops, automatic aliases, Rank Math fixture migration and native sitemap exclusion. The real integration cases require Docker. Manually verify actual Rank Math imports, overlapping patterns, URL tests, CSV transfer, aliases after published changes, checkout/account flows and sitemap pagination on the target installation.
 
+## v2.0.0 release checks
+
+The package test also compares every shipped file against its source and verifies the plugin header, `XSEO_VERSION` and readme stable tag agree. The integration suite additionally verifies the loaded version, exercises administrator repair with a missing database readiness marker, snapshots settings/metadata/redirect rows around the upgrade, and invokes registered activation callbacks after the uninstall routine. This last assertion checks callback behavior, not a physical reinstall of the ZIP. Existing fresh activation, idempotent install and uninstall coverage remains. Run everything through `./test.sh`; see `docs/release-2.0.0.md` for staging and publication requirements.
+
+The v2.0.0 candidate test correction separates the raw sitemap option snapshot from the legacy admin HTTP response, verifies restoration, and checks each stored option after upgrade with fresh reads and authored non-default sitemap settings. This avoids comparing unrelated HTTP objects or cache-dependent scalar types.
+
 ## Manual browser release checks
 
 The Node smoke test is not an actual browser or React/WordPress runtime. Use `make up` to verify the following before a release:

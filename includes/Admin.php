@@ -245,18 +245,19 @@ class Admin
         $tab=self::settingsTab();
         echo '<div class="wrap xseo-admin"><h1>Xenios SEO — Settings</h1>';
         AdminUI::tabs(AdminUI::SETTINGS,AdminUI::SETTINGS_TABS,$tab);
+        echo '<section class="xseo-card xseo-tab-card">';
         if ($tab==='sitemaps') SitemapAdmin::render();
         elseif ($tab==='redirects') RedirectAdmin::renderSettings();
         else {
             $group=$tab==='crawl'?'xseo_crawl':'xseo';
             settings_errors();
-            echo '<section class="xseo-card"><form action="options.php" method="post">';
+            echo '<form action="options.php" method="post">';
             settings_fields($group);
             do_settings_sections($group);
             submit_button();
-            echo '</form></section>';
+            echo '</form>';
         }
-        echo '</div>';
+        echo '</section></div>';
     }
 
     public static function add_metabox($post_type, $post)

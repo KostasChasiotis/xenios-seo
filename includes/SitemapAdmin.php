@@ -103,7 +103,7 @@ final class SitemapAdmin
         $state = ['url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('xseo_sitemap_content'), 'types' => [], 'taxonomies' => []];
         foreach ($types as $key => $type) $state['types'][$key] = $type->label;
         foreach ($taxonomies as $key => $taxonomy) $state['taxonomies'][$key] = $taxonomy->label;
-        echo '<div class="xseo-sitemap-settings xseo-card"><h2>XML Sitemaps</h2>';
+        echo '<div class="xseo-sitemap-settings xseo-tab-section"><h2>XML Sitemaps</h2>';
         echo '<script type="application/json" id="xseo-sitemap-config">' . wp_json_encode($state, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) . '</script>';
         if (isset($_GET['updated']) && $_GET['updated'] === '1') echo '<div class="notice notice-success is-dismissible"><p>Sitemap settings saved.</p></div>';
         if (Compat::conflicting_seo_active()) echo '<div class="notice notice-warning"><p>Another SEO plugin is active. Its sitemap behavior takes precedence.</p></div>';
@@ -114,7 +114,7 @@ final class SitemapAdmin
         self::checkbox('enabled', $settings['enabled'], 'Enable XML sitemaps');
         self::checkbox('lastmod', $settings['lastmod'], 'Include post last modified dates');
         self::checkbox('legacy_alias', $settings['legacy_alias'], 'Redirect the old /sitemap_index.xml URL to the native sitemap index (if otherwise a 404)');
-        echo '<h2>Post types</h2><p>Choose whether each sitemap is enabled. Filters match directly assigned terms, not their descendants. Multiple selected terms match any of them.</p><table class="widefat striped xseo-sitemap-table"><thead><tr><th>Post type</th><th>Sitemap</th><th>Content filter</th></tr></thead><tbody>';
+        echo '<hr><h2>Post types</h2><p>Choose whether each sitemap is enabled. Filters match directly assigned terms, not their descendants. Multiple selected terms match any of them.</p><table class="widefat striped xseo-sitemap-table"><thead><tr><th>Post type</th><th>Sitemap</th><th>Content filter</th></tr></thead><tbody>';
         foreach ($types as $key => $type) {
             $rule = $settings['filters'][$key] ?? ['mode'=>'all','terms'=>[]];
             $name = 'xseo_sitemap[rules][' . $key . ']';
@@ -133,9 +133,9 @@ final class SitemapAdmin
             self::searchMarkup('Find a term to add');
             echo '</div></div></td></tr>';
         }
-        echo '</tbody></table><h2>Taxonomies</h2>';
+        echo '</tbody></table><hr><h2>Taxonomies</h2>';
         foreach ($taxonomies as $key=>$taxonomy) echo '<p><label><input type="checkbox" name="xseo_sitemap[disabled_terms][]" value="' . esc_attr($key) . '" ' . checked(in_array($key,$settings['disabled_terms'],true),true,false) . '> Hide ' . esc_html($taxonomy->label) . ' sitemap <code>' . esc_html($key) . '</code></label></p>';
-        echo '<h2>Other</h2>';
+        echo '<hr><h2>Other</h2>';
         self::checkbox('authors',$settings['authors'],'Include author archives');
         echo '<input type="hidden" name="xseo_sitemap_complete" value="1">';
         submit_button('Save sitemap settings');

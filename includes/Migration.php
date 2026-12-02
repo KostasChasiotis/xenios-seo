@@ -38,14 +38,13 @@ final class Migration
         $tab=self::tab();
         echo '<div class="wrap xseo-admin"><h1>Xenios SEO — Import / Export</h1>';
         AdminUI::tabs(self::PAGE,AdminUI::IMPORT_TABS,$tab);
+        echo '<section class="xseo-card xseo-tab-card">';
         if ($tab==='schema') {
             if (isset($_GET['updated']) && $_GET['updated']==='imported') AdminUI::summary('Schema import completed', ['Added'=>self::queryInt('added'),'Skipped'=>self::queryInt('skipped'),'Static IDs cleared'=>self::queryInt('reset')]);
-            echo '<section class="xseo-card">';
             \XeniosSEO\Schema\Admin::renderTransfer();
             echo '</section></div>';return;
         }
-        if ($tab==='redirects') { RedirectAdmin::renderTransfer();echo '</div>';return; }
-        echo '<section class="xseo-card">';
+        if ($tab==='redirects') { RedirectAdmin::renderTransfer();echo '</section></div>';return; }
         if (Compat::conflicting_seo_active()) echo '<div class="notice notice-warning"><p>Another SEO plugin is active. Import can read its stored data, but it continues to own frontend SEO output until deactivated. Review the report before switching.</p></div>';
         echo '<h2>Import SEO metadata</h2><p>Import existing post and taxonomy metadata from this WordPress database, even if the source plugin is inactive. Back up the database first. Existing Xenios values and all source data are preserved.</p>';
         echo '<p>Only meta titles, meta descriptions, explicit custom canonical URLs and noindex settings are imported. Supported variables resolve to plain text using current content. WordPress slugs and permalinks remain unchanged. Other plugin data is ignored. Import existing Rank Math redirects separately in the Redirects tab.</p>';
@@ -127,16 +126,24 @@ final class Migration
         return $result;
     }
     /** Convert a documented subset into a snapshot without calling either plugin, filters or shortcodes. */
-    public static function expand(string $provider, string $raw, array $values): ?string
+    public static function expand(string $provider, string $raw, array $values, ?string &$reason = null): ?string
     {
-        if (strlen($raw) > 65536) return null;
-        $unknown = false;
+        $reason = null;
+        if (strlen($raw) > 65536) { $reason = 'value exceeds migration size limit'; return null; }
+        $bytes = 0;
         $pattern = $provider === 'yoast' ? '/%%([^%\r\n]+)%%/' : '/%([a-zA-Z][^%\r\n]*?)%/';
-        $text = preg_replace_callback($pattern, static function ($match) use ($values, &$unknown) {
-            if (! array_key_exists($match[1], $values) || ! is_string($values[$match[1]])) { $unknown = true; return ''; }
+        $text = preg_replace_callback($pattern, static function ($match) use ($values, &$reason, &$bytes) {
+            if ($reason !== null) return '';
+            if (! array_key_exists($match[1], $values) || ! is_string($values[$match[1]])) { $reason = 'unsupported variable'; return ''; }
+            // Bound replacement bytes during construction, not after an
+            // arbitrarily repeated long title/excerpt has already expanded.
+            $bytes += strlen($values[$match[1]]);
+            if ($bytes > 65536) { $reason = 'expanded value exceeds migration size limit'; return ''; }
             return $values[$match[1]];
         }, $raw);
-        if ($text === null || $unknown || ($provider === 'yoast' && str_contains($text, '%%'))) return null;
+        if ($reason !== null) return null;
+        if ($text === null || ($provider === 'yoast' && str_contains($text, '%%'))) { $reason = 'unsupported variable'; return null; }
+        if (strlen($text) > 65536) { $reason = 'expanded value exceeds migration size limit'; return null; }
         return $text;
     }
     private static function variables(string $provider, $object, array $options): array
@@ -192,8 +199,9 @@ final class Migration
             $raw = $source[$field] ?? '';
             if ($raw === '') continue;
             if (! is_string($raw) || strlen($raw) > 65536) { $issues[$field] = 'invalid value'; continue; }
-            $expanded = $field === 'canonical' ? $raw : self::expand($provider, $raw, $variables);
-            if ($expanded === null) { $issues[$field] = 'unsupported variable'; continue; }
+            $reason = null;
+            $expanded = $field === 'canonical' ? $raw : self::expand($provider, $raw, $variables, $reason);
+            if ($expanded === null) { $issues[$field] = $reason ?? 'unsupported variable'; continue; }
             $clean = Meta::$sanitize($expanded);
             if ($clean === '') { $issues[$field] = 'empty or invalid value after conversion'; continue; }
             if ($limit && mb_strlen(Meta::plain_text($expanded),'UTF-8') > $limit) { $issues[$field] = 'value exceeds Xenios length limit'; continue; }

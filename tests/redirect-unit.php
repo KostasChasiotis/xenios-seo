@@ -13,13 +13,15 @@ function get_post($id){return $GLOBALS['posts'][$id]??null;}
 function get_permalink($p){return (is_object($p)?$p:get_post($p))->url;}
 function is_post_publicly_viewable($p){return $p->post_type!=='secret'&&$p->post_status==='publish';}
 function get_term($id,$tax=''){return $GLOBALS['terms'][$id]??null;}
-function get_term_link($term){return $term->url;}
+function get_term_link($term,$tax=''){return (is_object($term)?$term:get_term($term,$tax))->url;}
 function get_taxonomy($tax){return (object)['public'=>$tax!=='secret'];}
 function is_taxonomy_viewable($tax){return $tax->public;}
 function is_wp_error($v){return false;}
 function add_action(...$args){}
+function _prime_post_caches($ids,$terms,$meta){$GLOBALS['primed'][]=['post',$ids,$terms,$meta];}
+function _prime_term_caches($ids,$meta){$GLOBALS['primed'][]=['term',$ids,$meta];}
 class RedirectDbDouble {
-    public string $prefix='wp_',$last_error=''; public int $insert_id=0,$writes=0,$reads=0;public array $rows=[],$rank=[];
+    public string $prefix='wp_',$last_error='',$posts='wp_posts',$postmeta='wp_postmeta',$term_taxonomy='wp_term_taxonomy',$termmeta='wp_termmeta',$term_relationships='wp_term_relationships'; public int $insert_id=0,$writes=0,$reads=0;public bool $forceZeroUpdate=false;public array $rows=[],$rank=[];
     function prepare($sql,...$args){if(count($args)===1&&is_array($args[0]))$args=$args[0];$i=0;return preg_replace_callback('/%[sd]/',function($m)use(&$i,$args){$arg=$args[$i++];return $m[0]==='%d'?(string)(int)$arg:"'".str_replace("'","''",(string)$arg)."'";},$sql);}
     function esc_like($s){return $s;}
     function get_results($sql,$mode=ARRAY_A){$this->reads++;$this->last_error='';$rows=array_values($this->rows);
@@ -33,9 +35,18 @@ class RedirectDbDouble {
         if(preg_match('/id>(\d+)/',$sql,$m)){preg_match('/LIMIT (\d+)/',$sql,$limit);return array_slice(array_values(array_filter($rows,fn($r)=>$r['id']>(int)$m[1])),0,(int)($limit[1]??250));}
         throw new RuntimeException('Unexpected SQL: '.$sql);
     }
+    public array $candidateSql=[],$candidateIds=[];
+    function get_col($sql){$this->reads++;$this->last_error='';$this->candidateSql[]=$sql;if(str_contains($sql,'INNER JOIN '.$this->postmeta)||str_contains($sql,'INNER JOIN '.$this->termmeta))return [];if(str_contains($sql,'SELECT p.ID')||str_contains($sql,'SELECT tt.term_id'))return $this->candidateIds;throw new RuntimeException('Unexpected column SQL: '.$sql);}
     function get_var($sql){if(str_contains($sql,'SHOW TABLES LIKE'))return T::rankMathTable();if(str_contains($sql,'COUNT(*)')){preg_match('/id<>(\d+)/',$sql,$m);return count(array_filter($this->rows,fn($r)=>$r['enabled']&&$r['match_type']!=='exact'&&$r['id']!==(int)($m[1]??0)));}throw new RuntimeException($sql);}
     function insert($table,$row,$formats){foreach($this->rows as $old)if($old['source_key']===$row['source_key'])return false;$id=++$this->insert_id;$this->rows[$id]=['id'=>$id]+$row;$this->writes++;return 1;}
-    function update($table,$row,$where,$formats,$whereFormats){if(!isset($this->rows[$where['id']]))return 0;$existing=$this->rows[$where['id']];foreach($where as $key=>$value)if((string)$existing[$key]!==(string)$value)return 0;$this->rows[$where['id']]=array_replace($existing,$row);$this->writes++;return 1;}
+    function update($table,$row,$where,$formats,$whereFormats){if($this->forceZeroUpdate)return 0;if(!isset($this->rows[$where['id']]))return 0;$existing=$this->rows[$where['id']];foreach($where as $key=>$value)if((string)$existing[$key]!==(string)$value)return 0;$this->rows[$where['id']]=array_replace($existing,$row);$this->writes++;return 1;}
+    function query($sql){
+        if(!preg_match("/^UPDATE [a-z_]+ SET destination='((?:''|[^'])*)' WHERE (.+)$/s",$sql,$m))throw new RuntimeException('Unexpected write SQL: '.$sql);
+        preg_match_all("/(?:^| AND )(BINARY )?([a-z_]+)=(?:'((?:''|[^'])*)'|(\\d+))(?= AND |$)/s",$m[2],$fields,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
+        if(count($fields)!==11)throw new RuntimeException('Incomplete optimistic comparison.');
+        $where=[];foreach($fields as $f){if($f[3]!==null&&$f[1]!=='BINARY ')throw new RuntimeException('Text comparison must be binary.');$where[$f[2]]=$f[3]!==null?str_replace("''","'",$f[3]):(int)$f[4];}
+        return $this->update('wp_xseo_redirects',['destination'=>str_replace("''","'",$m[1])],$where,[],[]);
+    }
     function delete($table,$where,$formats){unset($this->rows[$where['id']]);$this->writes++;return 1;}
 }
 $GLOBALS['wpdb']=new RedirectDbDouble();
@@ -51,6 +62,16 @@ $t->same('x~y',R::request('/x%7Ey')['path'],'Unreserved bytes normalized');
 $GLOBALS['home']='https://example.test/sub';$t->same(['path'=>'old','query'=>'x=1'],R::request('/sub/old?x=1'),'Subdirectory stripped only on segment boundary');$t->same(null,R::request('/submarine/old'),'Other subdirectory does not match');$t->same('old',R::normalize(rule('https://example.test/sub/old'))['source'],'Absolute subdirectory source normalized');$t->same('https://example.test/sub/new/',R::destination(R::normalize(rule('/old/')),['path'=>'old','query'=>''],[]),'Local destination relative to site home');$GLOBALS['home']='https://example.test';
 foreach(['//evil.test/path','/bad%0d%0a','/bad%5c','/bad\\path','/a/../b','/bad%zz','/bad#x','/foo bar'] as $uri)$t->same(null,R::request($uri),'Reject ambiguous request '.$uri);
 foreach(['/','/wp-login.php','/wp-json/wp/v2/posts','/wp-admin/a','/checkout/order-pay/1?key=x','/some?%5Fwpnonce=x','/some?add-to-cart=1','/robots.txt','/wp-sitemap-posts-post-1.xml','/some?rest_route=/x','/some?key=secret'] as $uri)$t->check(R::protected(R::request($uri)),'Protect route '.$uri);
+// PHP variable-name normalization must not bypass operational query guards.
+foreach (['+key','%20key','%20redirect.to','access[token','%20_wpnonce','%20rest.route','nonce%5Bvalue%5D'] as $name) {
+    parse_str($name.'=value',$parsed);
+    $t->check(R::protected(R::request('/some?'.$name.'=value')),'Protect PHP-normalized query name '.$name);
+}
+$t->same(false,R::protected(R::request('/some?%20utm.source=example')),'Unrelated normalized marketing key is not protected');
+$merge=R::normalize(rule('/old','/new/?fixed_value=1&filter%5Ba%5D=original#part',['forward_query'=>true]));
+$t->same('https://example.test/new/?fixed_value=1&filter%5Ba%5D=original&utm=x#part',R::destination($merge,R::request('/old?fixed.value=2&+fixed_value=3&filter%5Bb%5D=other&filter=override&utm=x'),[]),'Explicit query roots win over dotted, spaced and array aliases');
+$legacy=R::normalize(rule('/old','/new/?fixed=1',['forward_query'=>true]));$legacy['destination']='http://example.test/new/?fixed=1';
+$t->same('http://example.test/new/?fixed=1',R::destination($legacy,R::request('/old?utm=x'),[]),'Legacy HTTP destination does not receive HTTPS request parameters');
 foreach(['javascript:alert(1)','//evil.test/x','https://user:pass@example.test/x','https://foo.test/%0aLocation:evil','/../wp-admin','https://example.test:0/x','https://bad host/x','/x\\evil','/o<ld','/literal/$1'] as $url)$t->check(invalid(fn()=>R::normalize(rule('/old',$url))),'Reject unsafe destination '.$url);
 $t->same('/new/%2f/?fixed=a%20b#part',R::normalize(rule('/old','https://example.test/new/%2f/?fixed=a%20b#part'))['destination'],'Same-site destination preserves raw path, query and fragment');
 $t->same('https://external.test/new/',R::normalize(rule('/old','https://external.test/new/'))['destination'],'External absolute destination retained');
@@ -193,4 +214,48 @@ $t->same(null,C::review(D::get($regex)),'Pattern root requires a concrete URL sa
 $loopA=saveRule('/review-loop-a/','/review-loop-b/');$loopB=saveRule('/review-loop-b/','/other/');$GLOBALS['wpdb']->rows[$loopB]['destination']='/review-loop-a/';D::clear();
 $t->same(true,C::review(D::get($loopA))['error'],'Existing loop flagged as error');
 $scan=C::batch(0);$t->check($scan['done']&&count($scan['items'])>=5,'Batch discovers chains and loops');$t->same(1,$scan['patterns'],'Pattern rules counted separately');
+// Local cost regression: 100 sources share one terminal URL. Verify actual
+// indexed read counts, not timing from a database double.
+$GLOBALS['wpdb']=new RedirectDbDouble();D::clear();
+$urls=[];for($i=1;$i<=100;$i++){saveRule('/bulk-cost-'.$i.'/','/shared-terminal/');$urls[$i]='https://example.test/bulk-cost-'.$i.'/';}
+D::clear();$db=$GLOBALS['wpdb'];$reads=$db->reads;
+$t->same(range(1,100),D::redirectedUrls($urls),'Batched redirects preserve all eligible exclusions');
+$t->same(3,$db->reads-$reads,'Shared terminal uses one indexed miss plus one batch and one pattern read');
+$urls[101]='https://example.test/shared-terminal/';D::clear();$reads=$db->reads;
+$t->same(range(1,100),D::redirectedUrls($urls),'Terminal in initial batch stays included');
+$t->same(2,$db->reads-$reads,'Initial batch miss reused for terminal chain checks');
+// A separate scan observes new rules, never a stale memo from an earlier batch.
+$terminal=saveRule('/shared-terminal/','/elsewhere/');$t->same(range(1,101),D::redirectedUrls($urls),'Next batch observes newly stored terminal redirect');
+$row=D::get($terminal);$db->forceZeroUpdate=true;
+$t->same($terminal,D::store($row),'Verified unchanged zero-row update is valid');
+try {D::store(array_replace($row,['destination'=>'/different/']));$t->check(false,'Unverified zero-row write fails');}catch(RuntimeException $e){$t->check(true,'Unverified zero-row write fails');}
+$db->forceZeroUpdate=false;
+// Case changes are real changes to URL paths, even with a CI DB collation.
+$db->rows[$terminal]['destination']='/Elsewhere/';
+$t->same(false,D::replaceDestination($row,'/optimized/'),'Byte-exact optimistic write rejects case-only destination changes');
+$t->same('/Elsewhere/',D::get($terminal)['destination'],'Newer destination remains untouched');
+// Validate the real sitemap scan builds the same eligibility predicates as
+// provider counts and avoids eagerly loading every candidate's metadata.
+$GLOBALS['options'][XeniosSEO\Sitemap::OPTION]=['filters'=>['post'=>['mode'=>'include','terms'=>[11]]]];
+$GLOBALS['posts']=[1=>(object)['url'=>'https://example.test/bulk-cost-1/']];$db->candidateIds=[1];$GLOBALS['primed']=[];
+XeniosSEO\Sitemap::clearCanonicalCache();$args=XeniosSEO\Sitemap::postArgs([],'post');
+$t->same([1],$args[XeniosSEO\Sitemap::QUERY]['canonical'],'Redirect exclusion computed for eligible post candidates');
+$sql=end($db->candidateSql);
+$t->check(str_contains($sql,'NOT EXISTS')&&str_contains($sql,'_xseo_noindex')&&str_contains($sql,'_xseo_sitemap_exclude')&&str_contains($sql,'term_id IN (11)'),'Redirect scan filters flags and selected taxonomy in SQL');
+$t->same([['post',[1],true,false]],$GLOBALS['primed'],'Redirect scan primes post objects and terms without bulk post metadata');
+$GLOBALS['options'][XeniosSEO\Sitemap::OPTION]['filters']['post']['terms']=[12];$args=XeniosSEO\Sitemap::postArgs([],'post');
+$t->check(str_contains(end($db->candidateSql),'term_id IN (12)'),'Changed taxonomy settings invalidate scan memo');
+$GLOBALS['terms']=[1=>(object)['url'=>'https://example.test/bulk-cost-1/']];$GLOBALS['primed']=[];
+$args=XeniosSEO\Sitemap::termArgs([],'category');
+$t->same([1],$args[XeniosSEO\Sitemap::QUERY]['canonical'],'Redirect exclusion computed for term candidates');
+$t->check(str_contains(end($db->candidateSql),'tt.term_id')&&str_contains(end($db->candidateSql),'_xseo_noindex'),'Term scan filters indexing flags');
+$t->same([['term',[1],false]],$GLOBALS['primed'],'Redirect scan primes term objects without bulk term metadata');
+// Installer requires an actual full unique source identity index; matching
+// index names alone do not prove duplicate-safe imports.
+$indexes=[];foreach(['PRIMARY'=>[0,['id']],'source_key'=>[0,['source_key']],'enabled_match'=>[1,['enabled','match_type','id']],'enabled_owner'=>[1,['enabled','owner_kind']],'owner'=>[1,['owner_kind','owner_id']]] as $name=>[$nonUnique,$columns])foreach($columns as $i=>$column)$indexes[]=['Key_name'=>$name,'Non_unique'=>(string)$nonUnique,'Seq_in_index'=>(string)($i+1),'Column_name'=>$column,'Sub_part'=>null];
+$t->same(true,D::validIndexes(array_reverse($indexes)),'Full indexes verified independently of SHOW INDEX row order');
+$invalid=$indexes;$invalid[1]['Non_unique']='1';$t->same(false,D::validIndexes($invalid),'Nonunique same-named source identity rejected');
+$invalid=$indexes;$invalid[1]['Sub_part']='16';$t->same(false,D::validIndexes($invalid),'Prefix-only source identity rejected');
+$invalid=$indexes;$invalid[2]['Column_name']='match_type';$t->same(false,D::validIndexes($invalid),'Incorrect index columns rejected');
+$invalid=$indexes;array_pop($invalid);$t->same(false,D::validIndexes($invalid),'Incomplete owner index rejected');
 $t->finish();

@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.8.0
+Stable tag: 2.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ Lightweight WordPress metadata controls. No crawling, scoring or tracking. One i
 1. Upload the installable xenios-seo.zip from Plugins > Add New > Upload Plugin.
 2. Activate Xenios SEO.
 3. Optionally choose a default social thumbnail in Xenios SEO > Settings > SEO.
+4. Review the sitemap providers, crawl controls and redirect settings; add schema mappings as required.
+
+For an existing installation, back up the database and plugin files, then replace the existing plugin with the new ZIP. Do not delete the plugin before upgrading: uninstall removes its global settings and central schema mappings. Existing post/term metadata and redirect rules are preserved on uninstall, but global configuration must be restored from a backup or reconfigured.
 
 == Frequently Asked Questions ==
 
@@ -40,6 +43,20 @@ No. Metadata is calculated only when the relevant page is requested.
 One indexed table for redirects; SEO metadata still uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata and redirect rules.
 
 == Changelog ==
+
+= 2.0.0 =
+* Stable milestone prepared from the verified 1.8.2 baseline: unified SEO editor, configurable structured data, focused metadata migration, opt-in crawl cleanup, native XML sitemaps and indexed redirect rules.
+* No new features or data migrations. Existing settings, metadata, mappings and redirect rules are preserved during an upgrade.
+* Synchronize release identifiers and extend production package and lifecycle verification. See the repository release checklist before publication.
+
+= 1.8.2 =
+* Harden redirect query protection and explicit parameter precedence, including PHP-normalized keys; prevent query forwarding across legacy absolute scheme changes.
+* Reduce sitemap redirect-scan work and repeated indexed lookups; verify exact redirect index definitions and stale chain updates.
+* Bound SEO migration template expansion. No new tables, options, dependencies or frontend assets.
+
+= 1.8.1 =
+* Consistent rounded tabs for Xenios settings, transfers and content previews; one card per active settings or transfer tab with horizontal section dividers.
+* Presentation-only changes, scoped to Xenios SEO components.
 
 = 1.8.0 =
 * Reorganize the Xenios SEO menu into Schema Mappings, Redirect Rules, Import / Export and Settings, with independent settings and transfer tabs.

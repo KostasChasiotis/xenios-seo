@@ -20,7 +20,7 @@ final class Redirects
         return ['enabled'=>!array_key_exists('enabled',$raw)||in_array($raw['enabled'],[true,1,'1'],true), 'automatic'=>in_array($raw['automatic']??false,[true,1,'1'],true)];
     }
     public static function ready(): bool { return (string)get_option(self::VERSION_OPTION,'')===self::DB_VERSION; }
-    public static function active(): bool { return self::ready() && self::settings()['enabled'] && ! Compat::conflicting_seo_active(); }
+    public static function active(): bool { return !Compat::conflicting_seo_active() && self::ready() && self::settings()['enabled']; }
     public static function install(): bool
     {
         global $wpdb;
@@ -45,11 +45,35 @@ final class Redirects
             KEY owner (owner_kind,owner_id)
         ) {$collate};");
         $columns=$wpdb->get_col("SHOW COLUMNS FROM {$table}");
+        $columnsOk=$wpdb->last_error===''&&is_array($columns)&&!array_diff(['id','source','source_key','match_type','ignore_case','forward_query','enabled','code','destination','owner_kind','owner_id'],$columns);
         $indexes=$wpdb->get_results("SHOW INDEX FROM {$table}",ARRAY_A);
-        $indexNames=is_array($indexes)?array_column($indexes,'Key_name'):[];
-        if (!is_array($columns)||array_diff(['id','source','source_key','match_type','ignore_case','forward_query','enabled','code','destination','owner_kind','owner_id'],$columns)||array_diff(['PRIMARY','source_key','enabled_match','enabled_owner','owner'],$indexNames)) return false;
+        if (!$columnsOk||$wpdb->last_error!==''||!is_array($indexes)||!self::validIndexes($indexes)) {
+            // Do not mark a partially installed table ready. Retry on the next
+            // administrator request rather than trusting a same-named index.
+            delete_option(self::VERSION_OPTION);
+            return false;
+        }
         update_option(self::VERSION_OPTION,self::DB_VERSION,false);
+        if (function_exists('wp_set_option_autoload')) wp_set_option_autoload(self::VERSION_OPTION,false);
         return self::ready();
+    }
+    /** Verify ordered, full-column indexes and their uniqueness, not just names. */
+    public static function validIndexes(array $rows): bool
+    {
+        $required=['PRIMARY'=>[0,['id']], 'source_key'=>[0,['source_key']], 'enabled_match'=>[1,['enabled','match_type','id']], 'enabled_owner'=>[1,['enabled','owner_kind']], 'owner'=>[1,['owner_kind','owner_id']]];
+        $actual=[];
+        foreach ($rows as $row) {
+            $name=$row['Key_name']??'';
+            if (!isset($required[$name])) continue;
+            $position=(int)($row['Seq_in_index']??0);
+            if ($position<1||isset($actual[$name][$position])||!isset($row['Non_unique'],$row['Column_name'])||(int)$row['Non_unique']!==$required[$name][0]||($row['Sub_part']??null)!==null) return false;
+            $actual[$name][$position]=$row['Column_name'];
+        }
+        foreach ($required as $name=>[$nonUnique,$columns]) {
+            $found=$actual[$name]??[];ksort($found,SORT_NUMERIC);
+            if ($found!==array_combine(range(1,count($columns)),$columns)) return false;
+        }
+        return true;
     }
     public static function upgrade(): void { if (current_user_can('manage_options')&&!self::ready()) self::install(); }
     public static function init(): void
@@ -164,7 +188,7 @@ final class Redirects
     }
     private static function fingerprint(array $r): string { return $r['path']."\0".$r['query']; }
     /** Inspect local chains without HTTP requests. Block cycles and excessively deep paths. */
-    public static function inspect(array $r,array $first,bool $auto=false,?array $overlay=null): array
+    public static function inspect(array $r,array $first,bool $auto=false,?array $overlay=null,?callable $lookup=null): array
     {
         $seen=[self::fingerprint($r)=>true]; $result=self::result($first,$r);
         if ($result===null) return ['result'=>null,'issue'=>'Invalid destination.','hops'=>0];
@@ -177,7 +201,8 @@ final class Redirects
             $seen[$key]=true;
             // A destination can be a valid published page, so auto aliases are not
             // assumed to fire on it. Manual rules apply regardless of 404 state.
-            $rule=self::find($local,false,$overlay);
+            if (RedirectRule::protected($local)) break;
+            $rule=$lookup===null ? self::find($local,false,$overlay) : self::candidate($local,false,$lookup(RedirectRule::keys($local)),$overlay);
             if (!$rule) break;
             if (++$hops>self::MAX_HOPS) return ['result'=>null,'issue'=>'Redirect chain exceeds the safe hop limit.','hops'=>$hops];
             $next=self::result($rule,$local);
@@ -197,19 +222,32 @@ final class Redirects
         foreach ($urls as $id=>$url) if (is_string($url)&&($r=RedirectRule::local($url))&&!RedirectRule::protected($r)) {
             $requests[$id]=$r;array_push($keys,...RedirectRule::keys($r));
         }
+        // Cache both hits and misses within this batch, including chain hops.
+        // Multiple old URLs often share one new URL. Without this, every one
+        // of them issues another exact lookup even if the target is already
+        // known. The bounded memo is never reused across batches or writes.
         $exact=self::exact($keys);
+        $known=array_replace(array_fill_keys($keys,null),$exact);
+        $lookup=static function (array $wanted) use (&$known): array {
+            $missing=array_values(array_filter($wanted,static fn($key)=>!array_key_exists($key,$known)));
+            $fresh=$missing?array_replace(array_fill_keys($missing,null),self::exact($missing)):[];
+            if (count($known)+count($fresh)<=4096) $known+=$fresh;
+            $result=[];
+            foreach ($wanted as $key) $result[$key]=$known[$key]??$fresh[$key]??null;
+            return $result;
+        };
         foreach ($requests as $id=>$r) {
             $row=self::candidate($r,false,$exact);
-            if ($row && self::inspect($r,$row)['result']!==null) $out[]=(int)$id;
+            if ($row && self::inspect($r,$row,false,null,$lookup)['result']!==null) $out[]=(int)$id;
         }
         return $out;
     }
     public static function route(): void
     {
-        if (!self::active()||!in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)||is_admin()||wp_doing_ajax()||wp_doing_cron()|| (defined('REST_REQUEST')&&REST_REQUEST)||is_preview()||is_feed()||is_trackback()||is_robots()||get_query_var('sitemap')) return;
+        if (!in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)||is_admin()||wp_doing_ajax()||wp_doing_cron()|| (defined('REST_REQUEST')&&REST_REQUEST)||is_preview()||is_feed()||is_trackback()||is_robots()||get_query_var('sitemap')) return;
         foreach (['is_checkout','is_cart','is_account_page','is_wc_endpoint_url'] as $guard) if (function_exists($guard)&&$guard()) return;
         $uri=$_SERVER['REQUEST_URI']??'';
-        if (!is_string($uri)||!($r=RedirectRule::request(wp_unslash($uri)))||RedirectRule::protected($r)) return;
+        if (!is_string($uri)||!($r=RedirectRule::request(wp_unslash($uri)))||RedirectRule::protected($r)||!self::active()) return;
         try {$result=self::decision($r,is_404());} catch (\Throwable $e) {return;}
         if (!$result) return;
         if ($result['code']>=400) {
@@ -247,7 +285,11 @@ final class Redirects
         // Explicit column/format order, not request array order.
         $data=[];foreach (['source','match_type','ignore_case','forward_query','enabled','code','destination','source_key','owner_kind','owner_id'] as $k) $data[$k]=$row[$k];
         $ok=$id?$wpdb->update(self::table(),$data,['id'=>$id],$formats,['%d']):$wpdb->insert(self::table(),$data,$formats);
-        if ($ok===false || ($id && $ok===0 && !self::get($id))) throw new \RuntimeException('Redirect write failed (possibly a conflicting concurrent save).');
+        if ($ok===false) throw new \RuntimeException('Redirect write failed (possibly a conflicting concurrent save).');
+        if ($id && $ok===0) {
+            $saved=self::get($id);
+            foreach ($data as $key=>$value) if (!$saved || (string)$saved[$key]!==(string)$value) throw new \RuntimeException('Redirect write could not be verified. Reload the rule.');
+        }
         self::clear();return $id?: (int)$wpdb->insert_id;
     }
     public static function remove(int $id): void
@@ -312,11 +354,14 @@ final class Redirects
     public static function replaceDestination(array $old,string $destination): bool
     {
         global $wpdb;
-        $where=[];$formats=[];
+        $where=[];$values=[$destination];
         foreach (['id'=>'%d','source'=>'%s','source_key'=>'%s','match_type'=>'%s','ignore_case'=>'%d','forward_query'=>'%d','enabled'=>'%d','code'=>'%d','destination'=>'%s','owner_kind'=>'%s','owner_id'=>'%d'] as $key=>$format) {
-            $where[$key]=$old[$key];$formats[]=$format;
+            // MySQL/MariaDB text collations may consider /Case/ and /case/
+            // equal. An optimistic comparison must compare the original bytes.
+            $where[]=($format==='%s'?'BINARY ':'').$key.'='.$format;
+            $values[]=$old[$key];
         }
-        $result=$wpdb->update(self::table(),['destination'=>$destination],$where,['%s'],$formats);
+        $result=$wpdb->query($wpdb->prepare('UPDATE '.self::table().' SET destination=%s WHERE '.implode(' AND ',$where),$values));
         if ($result===false) throw new \RuntimeException('Redirect optimization failed.');
         self::clear();return $result===1;
     }

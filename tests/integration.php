@@ -119,6 +119,7 @@ $t->check($registered[Meta::KEY_TITLE]['show_in_rest'] && $registered[Meta::KEY_
 $t->check(! array_key_exists('_xseo_thumbnail_id', $registered), 'No separate thumbnail meta registered');
 $t->check(! in_array(Meta::OPTION_THUMBNAIL, array_keys(wp_load_alloptions()), true), 'Fallback option not autoloaded after activation');
 $t->same(false, get_option('xseo_default_description'), 'Unused description option not created');
+$t->same(get_file_data(XSEO_FILE, ['version' => 'Version'])['version'], XSEO_VERSION, 'Plugin header and loaded version agree');
 
 // Never store a fixture ID in WordPress's global $post or $page variables.
 $fixture_id = fixture(['post_title' => 'Post & test', 'post_excerpt' => 'Manual excerpt', 'post_content' => '<p>First paragraph.</p><p>Second paragraph.</p>']);
@@ -642,10 +643,20 @@ $menu_get=static function(string $path,array $session): array {
 $settings_response=$menu_get('admin.php?page=xenios-seo',$transfer_session);
 $t->same(200,wp_remote_retrieve_response_code($settings_response),'Top-level SEO settings page opens');
 $settings_html=wp_remote_retrieve_body($settings_response);
+// Each tab owns exactly one outer card; inner sections remain flat and forms independent.
+$check_tab_card=static function(string $html,string $label,int $dividers=0) use ($t): void {
+    $card = '<section class="xseo-card xseo-tab-card">';
+    $t->same(1,substr_count($html,$card),$label.' has one shared tab card');
+    $t->same(1,substr_count($html,'class="nav-tab nav-tab-active" aria-current="page"'),$label.' has one accessible active page tab');
+    $t->check(!str_contains($html,'class="xseo-redirect-panel"')&&!str_contains($html,'class="xseo-sitemap-settings xseo-card"'),$label.' has no separate outer section cards');
+    if ($dividers) $t->check(substr_count(substr($html,strpos($html,$card)?:0),'<hr>') >= $dividers,$label.' separates sections with horizontal dividers');
+};
+$check_tab_card($settings_html,'SEO settings');
 $t->check(str_contains($settings_html,'id="toplevel_page_xenios-seo-schema"') && str_contains($settings_html,'Schema Mappings') && str_contains($settings_html,'Redirect Rules') && str_contains($settings_html,'Import / Export'),'Top-level menu and renamed submenus appear');
 $t->check(str_contains($settings_html,'id="xseo_default_thumbnail_id"'),'Existing settings form retained');
 $t->check(str_contains(str_replace("'",'"',$settings_html),'name="option_page" value="xseo"')&&!str_contains($settings_html,'name="xseo_crawl['),'SEO tab only edits SEO options');
 $crawl_html=wp_remote_retrieve_body($menu_get('admin.php?page=xenios-seo&tab=crawl',$transfer_session));
+$check_tab_card($crawl_html,'Crawl settings',3);
 $t->check(str_contains(str_replace("'",'"',$crawl_html),'name="option_page" value="xseo_crawl"')&&str_contains($crawl_html,'name="xseo_crawl[')&&!str_contains($crawl_html,'id="xseo_default_thumbnail_id"'),'Crawl settings are independently submitted');
 $plugins_html=wp_remote_retrieve_body($menu_get('plugins.php',$transfer_session));
 $t->check(!str_contains($plugins_html,'xseo-admin-ui-css')&&!str_contains($plugins_html,'xseo-admin-ui-js'),'Shared admin UI assets absent on unrelated plugin screen');
@@ -1037,8 +1048,10 @@ $migration_request=static function(array $session,array $fields):array {
 };
 $transfer_page=$menu_get('admin.php?page=xenios-seo-transfer',$migration_session);
 $t->same(200,wp_remote_retrieve_response_code($transfer_page),'Dedicated Import / Export submenu accessible');
+$check_tab_card(wp_remote_retrieve_body($transfer_page),'SEO metadata transfer');
 $t->check(str_contains(wp_remote_retrieve_body($transfer_page),'xseo-migration') && !str_contains(wp_remote_retrieve_body($transfer_page),'xseo_export_schemas'),'Metadata transfer tab renders only metadata tools');
 $schema_tab=$menu_get('admin.php?page=xenios-seo-transfer&tab=schema',$migration_session);
+$check_tab_card(wp_remote_retrieve_body($schema_tab),'Schema transfer',1);
 $t->check(wp_remote_retrieve_response_code($schema_tab)===200&&str_contains(wp_remote_retrieve_body($schema_tab),'xseo_export_schemas')&&!str_contains(wp_remote_retrieve_body($schema_tab),'id="xseo-migration"'),'Schema transfer tab renders only schema tools');
 $schema_complete=$menu_get('admin.php?page=xenios-seo-transfer&tab=schema&updated=imported&added=2&skipped=1&reset=0',$migration_session);
 $t->check(str_contains(wp_remote_retrieve_body($schema_complete),'xseo-result-card is-success')&&str_contains(wp_remote_retrieve_body($schema_complete),'Schema import completed'),'Schema completion summary visible on its tab');
@@ -1106,9 +1119,11 @@ foreach(['wpseo_titles','wpseo_taxonomy_meta','wpseo_social','rank-math-options-
 // Native sitemap extension: real provider queries, page counts, XML and admin routes.
 use XeniosSEO\Sitemap;
 use XeniosSEO\SitemapAdmin;
-$sm_old=Sitemap::settings();$sm_old_reading=get_option('show_on_front');$sm_old_public=get_option('blog_public');
+// Preserve the raw database option separately from HTTP response fixtures.
+$sm_original_option=get_option(Sitemap::OPTION);$sm_old_reading=get_option('show_on_front');$sm_old_public=get_option('blog_public');
+$t->check(is_array($sm_original_option),'Original sitemap settings option is an array');
 $t->check(!array_key_exists(Sitemap::OPTION,wp_load_alloptions()),'Sitemap option is not autoloaded');
-$t->same(Sitemap::defaults(),$sm_old,'Existing native provider visibility defaults retained');
+$t->same(Sitemap::defaults(),Sitemap::settings(),'Existing native provider visibility defaults retained');
 update_option('blog_public','1');update_option('show_on_front','page');
 wp_set_current_user($admin->ID);
 $sm_category=term_fixture('Sitemap test filter','category');
@@ -1188,11 +1203,12 @@ $sm_settings['filters']['post']=['mode'=>'include','terms'=>[$sm_category]];upda
 $sm_session=xseo_transfer_session((int)$admin->ID,['xseo_save_sitemap','xseo_sitemap_content']);
 $sm_subscriber=xseo_transfer_session((int)$subscriber,['xseo_save_sitemap','xseo_sitemap_content']);
 $sm_page=$menu_get('admin.php?page=xenios-seo&tab=sitemaps',$sm_session);
+$check_tab_card(wp_remote_retrieve_body($sm_page),'Sitemap settings',4);
 $t->same(200,wp_remote_retrieve_response_code($sm_page),'Sitemaps admin page opens');
 $t->check(str_contains(wp_remote_retrieve_body($sm_page),'xseo-sitemap-config')&&str_contains(wp_remote_retrieve_body($sm_page),'Individual exclusions'),'Sitemap controls and search selector rendered');
-$sm_old=$menu_get('admin.php?page=xenios-seo-sitemaps',$sm_session);
-$t->same(302,wp_remote_retrieve_response_code($sm_old),'Old sitemap bookmark redirects');
-$t->check(str_contains((string)wp_remote_retrieve_header($sm_old,'location'),'tab=sitemaps'),'Old sitemap bookmark lands on Settings tab');
+$sm_legacy_response=$menu_get('admin.php?page=xenios-seo-sitemaps',$sm_session);
+$t->same(302,wp_remote_retrieve_response_code($sm_legacy_response),'Old sitemap bookmark redirects');
+$t->check(str_contains((string)wp_remote_retrieve_header($sm_legacy_response,'location'),'tab=sitemaps'),'Old sitemap bookmark lands on Settings tab');
 $t->check(wp_remote_retrieve_response_code($menu_get('admin.php?page=xenios-seo&tab=sitemaps',$sm_subscriber))>=400,'Subscriber cannot access sitemap settings');
 $sm_ajax=static function(array $session,array $fields):array{
     $response=wp_remote_post(admin_url('admin-ajax.php'),['headers'=>['Cookie'=>$session['cookie']],'body'=>array_merge(['action'=>'xseo_sitemap_content','nonce'=>$session['nonces']['xseo_sitemap_content'],'task'=>'search','kind'=>'post','type'=>'post'],$fields),'timeout'=>25,'redirection'=>0]);
@@ -1264,7 +1280,8 @@ $t->check(!str_contains(wp_remote_retrieve_body($sm_get(home_url('/robots.txt'))
 $t->check(wp_remote_retrieve_response_code($sm_get(home_url('/sitemap_index.xml')))!==301,'Disabled sitemap does not redirect legacy alias');
 $sm_settings['enabled']=true;update_option(Sitemap::OPTION,$sm_settings,false);update_option('blog_public','0');
 $t->same(404,wp_remote_retrieve_response_code($sm_get(home_url('/wp-sitemap.xml'))),'Private site not re-enabled by sitemap toggle');
-update_option('blog_public',$sm_old_public);update_option('show_on_front',$sm_old_reading);update_option(Sitemap::OPTION,$sm_old,false);
+update_option('blog_public',$sm_old_public);update_option('show_on_front',$sm_old_reading);update_option(Sitemap::OPTION,$sm_original_option,false);
+$t->same($sm_original_option,get_option(Sitemap::OPTION),'Original sitemap option restored without HTTP response data');
 // Keep one authored exclusion to verify uninstall preserves content metadata.
 update_post_meta($sm_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
 update_term_meta($sm_term_ids['excluded'],Meta::KEY_SITEMAP_EXCLUDE,true);
@@ -1278,6 +1295,7 @@ global $wpdb;
 wp_set_current_user($admin->ID);
 $t->check(Redirects::ready(),'Redirect table installed at activation');
 $t->check(Redirects::install(),'Database upgrade is idempotent');
+$t->check(Redirects::validIndexes($wpdb->get_results('SHOW INDEX FROM '.Redirects::table(),ARRAY_A)),'Actual redirect table has full ordered indexes and unique source identity');
 $t->check(!array_key_exists(Redirects::VERSION_OPTION,wp_load_alloptions()),'Redirect database version is not autoloaded');
 $t->same(['enabled'=>true,'automatic'=>false],Redirects::settings(),'Default redirect settings are enabled with automatic creation off');
 $r_session=xseo_transfer_session((int)$admin->ID,[RedirectAdmin::ACTION]);
@@ -1286,8 +1304,10 @@ $r_page=$menu_get('admin.php?page=xenios-seo-redirects',$r_session);
 $t->same(200,wp_remote_retrieve_response_code($r_page),'Redirects admin page opens');
 $t->check(str_contains(wp_remote_retrieve_body($r_page),'Check redirect chains')&&!str_contains(wp_remote_retrieve_body($r_page),'xseo-redirect-transfer')&&!str_contains(wp_remote_retrieve_body($r_page),'xseo_test_url'),'Redirect Rules contains rule management and chain tool only');
 $r_settings=$menu_get('admin.php?page=xenios-seo&tab=redirects',$r_session);
+$check_tab_card(wp_remote_retrieve_body($r_settings),'Redirect settings',1);
 $t->check(wp_remote_retrieve_response_code($r_settings)===200&&str_contains(wp_remote_retrieve_body($r_settings),'xseo_test_url')&&str_contains(wp_remote_retrieve_body($r_settings),'name="task" value="settings"'),'Redirect settings and URL tester moved together');
 $r_transfer=$menu_get('admin.php?page=xenios-seo-transfer&tab=redirects',$r_session);
+$check_tab_card(wp_remote_retrieve_body($r_transfer),'Redirect transfer',1);
 $t->check(wp_remote_retrieve_response_code($r_transfer)===200&&str_contains(wp_remote_retrieve_body($r_transfer),'xseo-redirect-transfer')&&!str_contains(wp_remote_retrieve_body($r_transfer),'id="xseo-migration"'),'Redirect transfer isolated to its import tab');
 $t->check(wp_remote_retrieve_response_code($menu_get('admin.php?page=xenios-seo-redirects',$r_sub))>=400,'Subscriber cannot access Redirects');
 $r_form=['action'=>RedirectAdmin::ACTION,'task'=>'save','_wpnonce'=>$r_session['nonces'][RedirectAdmin::ACTION],'id'=>'0','source'=>'/xseo-old-route/','match_type'=>'exact','destination'=>'/xseo-new-route/','code'=>'301','enabled'=>'1','forward_query'=>'1'];
@@ -1303,6 +1323,7 @@ $t->same(home_url('/xseo-new-route/?utm_source=test'),wp_remote_retrieve_header(
 $t->same('Xenios SEO',wp_remote_retrieve_header($r_http,'x-redirect-by'),'Xenios owns redirect response');
 $t->same(301,wp_remote_retrieve_response_code($r_get(home_url('/xseo-old-route/'),'HEAD')),'HEAD also redirects');
 $t->check(wp_remote_retrieve_header($r_get(home_url('/xseo-old-route/?key=secret')),'x-redirect-by')!=='Xenios SEO','Payment/auth query bypasses redirect engine');
+foreach (['%20key','+key','%20redirect.to','access%5Btoken'] as $key) $t->check(wp_remote_retrieve_header($r_get(home_url('/xseo-old-route/?'.$key.'=secret')),'x-redirect-by')!=='Xenios SEO','PHP-normalized sensitive query bypasses redirects: '.$key);
 $t->check(wp_remote_retrieve_header($r_get(home_url('/xseo-old-route/'),'POST'),'x-redirect-by')!=='Xenios SEO','POST not redirected by Xenios');
 $t->same($r_saved,$r_lookup('/xseo-old-route/'),'Frontend requests never update stored redirect');
 $r_save=static function($source,$destination,$fields=[]){return Redirects::store(Redirects::prepare($fields+['source'=>$source,'destination'=>$destination,'code'=>301,'enabled'=>true])['row']);};
@@ -1326,6 +1347,15 @@ $t->same(true,$r_chain_apply['json']['data']['results'][0]['saved']??null,'Expli
 $t->same(home_url('/xseo-audit-end/'),wp_remote_retrieve_header($r_get(home_url('/xseo-audit-a/')),'location'),'Optimized rule redirects directly to final destination');
 $t->same('/xseo-audit-end/',Redirects::get($r_chain_b)['destination'],'Other chain rule unchanged');
 $t->same(false,$r_chain_ajax($r_session,['task'=>'apply','plans'=>wp_json_encode([['id'=>$r_chain_a,'revision'=>$r_chain_plan['revision']??str_repeat('0',64)]])])['json']['data']['results'][0]['saved']??null,'Stale reviewed optimization cannot be applied twice');
+// Real database comparison must be case-sensitive for URL paths, even when
+// the site's database uses a case-insensitive text collation.
+$r_case=$r_save('/xseo-case-write/','/xseo-Case-target/');$r_case_old=Redirects::get($r_case);
+$wpdb->update(Redirects::table(),['destination'=>'/xseo-case-target/'],['id'=>$r_case],['%s'],['%d']);
+$t->same(false,Redirects::replaceDestination($r_case_old,'/xseo-optimized/'),'Case-only concurrent redirect change rejects stale compare-and-swap');
+$t->same('/xseo-case-target/',Redirects::get($r_case)['destination'],'Concurrent destination preserved by actual database');
+$r_merge=$r_save('/xseo-query-merge/','/xseo-new-route/?fixed_value=1&filter%5Ba%5D=original#part',['forward_query'=>true]);
+$t->same(home_url('/xseo-new-route/?fixed_value=1&filter%5Ba%5D=original&utm=x#part'),wp_remote_retrieve_header($r_get(home_url('/xseo-query-merge/?fixed.value=2&filter%5Bb%5D=other&utm=x')),'location'),'HTTP redirect preserves explicit query values against normalized aliases');
+
 
 $t->check(wp_remote_retrieve_header($r_get(home_url('/xseo-pattern-loop/a/')),'x-redirect-by')!=='Xenios SEO','Runtime pattern loop blocked');
 $t->same(302,wp_remote_retrieve_response_code(xseo_transfer_request($r_session,['action'=>RedirectAdmin::ACTION,'task'=>'toggle','id'=>(string)$r_saved['id'],'_wpnonce'=>$r_session['nonces'][RedirectAdmin::ACTION]])),'Rule can be disabled');
@@ -1336,14 +1366,18 @@ update_option('blog_public','1');update_option('show_on_front','page');update_op
 add_filter('wp_sitemaps_max_urls',$sm_limit,100,2);add_filter('wp_sitemaps_taxonomies_query_args',$sm_limit_terms,50,2);
 $r_sm_post=$r_save(get_permalink($sm_ids['first']),'/xseo-destination/');
 $r_sm_term=$r_save(get_term_link($sm_term_ids['first'],'category'),'/xseo-destination/');
+$r_sm_excluded=$r_save(get_permalink($sm_ids['excluded']),'/xseo-destination/');
+$r_sm_term_excluded=$r_save(get_term_link($sm_term_ids['excluded'],'category'),'/xseo-destination/');
+
 $t->same(1,$sm_posts->get_max_num_pages('post'),'Redirected post excluded before native counts');
 $t->check(!in_array(get_permalink($sm_ids['first']),array_column($sm_posts->get_url_list(1,'post'),'loc'),true),'Redirected post absent from sitemap URL list');
 $t->same(1,$sm_terms->get_max_num_pages('category'),'Redirected term excluded before native counts');
 $t->check(!in_array(get_term_link($sm_term_ids['first'],'category'),array_column($sm_terms->get_url_list(1,'category'),'loc'),true),'Redirected term absent from sitemap URL list');
-Redirects::remove($r_sm_post);Redirects::remove($r_sm_term);
+Redirects::remove($r_sm_post);Redirects::remove($r_sm_term);Redirects::remove($r_sm_excluded);Redirects::remove($r_sm_term_excluded);
 $t->same(2,$sm_posts->get_max_num_pages('post'),'Removing redirect restores post sitemap pagination');$t->same(2,$sm_terms->get_max_num_pages('category'),'Removing redirect restores term sitemap pagination');
 remove_filter('wp_sitemaps_max_urls',$sm_limit,100);remove_filter('wp_sitemaps_taxonomies_query_args',$sm_limit_terms,50);
-update_option('blog_public',$sm_old_public);update_option('show_on_front',$sm_old_reading);update_option(Sitemap::OPTION,$sm_old,false);
+update_option('blog_public',$sm_old_public);update_option('show_on_front',$sm_old_reading);update_option(Sitemap::OPTION,$sm_original_option,false);
+$t->same($sm_original_option,get_option(Sitemap::OPTION),'Original sitemap option restored without HTTP response data');
 // Automatic aliases follow current object URL, but never override newly published content.
 update_option(Redirects::OPTION,['enabled'=>true,'automatic'=>true],false);Redirects::clear();
 $r_auto=fixture(['post_type'=>'page','post_name'=>'xseo-auto-first','post_title'=>'Automatic page']);$r_first=get_permalink($r_auto);
@@ -1400,6 +1434,36 @@ add_option('xseo_default_description', 'legacy value', '', false);
 Meta::prepare_settings();
 $t->same(false, get_option('xseo_default_description'), 'Legacy global description removed when settings opened');
 $t->same($default, (int) get_option(Meta::OPTION_THUMBNAIL), 'Existing image choice preserved by settings preparation');
+
+// Release lifecycle: an existing installation with a missing readiness marker
+// must repair/reuse its table without replacing authored configuration or rules.
+wp_set_current_user($admin->ID);
+// Exercise a deliberately non-default, valid sitemap configuration.
+$release_sitemap_settings = array_replace(Sitemap::defaults(), ['authors' => false, 'lastmod' => false, 'disabled_posts' => ['page']]);
+update_option(Sitemap::OPTION, $release_sitemap_settings, false);
+$t->same($release_sitemap_settings, get_option(Sitemap::OPTION), 'Release upgrade fixture contains authored sitemap settings');
+$release_options = [Meta::OPTION_THUMBNAIL, $schema_repo::OPTION, $crawl_option, Sitemap::OPTION, Redirects::OPTION];
+$release_settings_before = [];
+foreach ($release_options as $option_name) {
+    // Compare fresh reads on both sides: WordPress may return a different
+    // scalar type immediately after an option write versus a database read.
+    wp_cache_delete($option_name, 'options');
+    $release_settings_before[$option_name] = get_option($option_name, false);
+}
+$release_metadata_before = [get_post_meta($fixture_id), get_term_meta($category_id), get_post_meta($schema_fixture_id)];
+$release_rules_before = $wpdb->get_results('SELECT * FROM '.Redirects::table().' ORDER BY id', ARRAY_A);
+$t->check(is_array($release_rules_before) && count($release_rules_before)>0, 'Release upgrade fixture contains authored rules');
+delete_option(Redirects::VERSION_OPTION);
+Redirects::upgrade();
+Meta::prepare_settings();
+$t->check(Redirects::ready(), 'Admin upgrade restores missing redirect readiness marker');
+foreach ($release_settings_before as $option_name => $expected_value) {
+    wp_cache_delete($option_name, 'options');
+    $t->same($expected_value, get_option($option_name, false), 'Upgrade preserves stored option ' . $option_name);
+}
+$t->same($release_metadata_before, [get_post_meta($fixture_id), get_term_meta($category_id), get_post_meta($schema_fixture_id)], 'Upgrade preserves existing post/term metadata and schema overrides');
+$t->same($release_rules_before, $wpdb->get_results('SELECT * FROM '.Redirects::table().' ORDER BY id', ARRAY_A), 'Upgrade preserves all authored redirect rows');
+
 query_post($fixture_id);
 update_post_meta($fixture_id, Meta::KEY_CANONICAL, $canonical_override);
 update_post_meta($fixture_id, Meta::KEY_NOINDEX, true);
@@ -1442,4 +1506,16 @@ $t->check(Meta::sanitize_noindex(get_post_meta($fixture_id, Meta::KEY_NOINDEX, t
 $t->same('Preserved term SEO', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Uninstall preserves term metadata');
 $t->same($term_override, get_term_meta($category_id, Meta::KEY_CANONICAL, true), 'Uninstall preserves term canonical');
 $t->check(Meta::sanitize_noindex(get_term_meta($category_id, Meta::KEY_NOINDEX, true)), 'Uninstall preserves term noindex');
+$t->same($release_rules_before, $wpdb->get_results('SELECT * FROM '.Redirects::table().' ORDER BY id', ARRAY_A), 'Uninstall preserves all authored redirect rows');
+
+// Exercise the registered activation callbacks again after the uninstall routine.
+// This is an in-process lifecycle check in the disposable integration environment;
+// it does not remove or reinstall the plugin's files.
+do_action('activate_'.plugin_basename(XSEO_FILE), false);
+$t->check(Redirects::ready(), 'Activation callbacks restore redirect readiness after uninstall');
+$t->same(0, (int)get_option(Meta::OPTION_THUMBNAIL, -1), 'Activation restores default thumbnail setting');
+$t->same(false, get_option($schema_repo::OPTION), 'Activation does not restore deleted central mappings');
+$t->same($release_rules_before, $wpdb->get_results('SELECT * FROM '.Redirects::table().' ORDER BY id', ARRAY_A), 'Activation reuses authored redirect rows without changes');
+$t->same('REST Title', get_post_meta($fixture_id, Meta::KEY_TITLE, true), 'Activation preserves authored post SEO');
+$t->same('Preserved term SEO', get_term_meta($category_id, Meta::KEY_TITLE, true), 'Activation preserves authored term SEO');
 $t->finish();

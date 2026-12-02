@@ -12,6 +12,10 @@ require dirname(__DIR__).'/includes/Migration.php';
 use XeniosSEO\{Meta, Migration, Crawl};
 $t = new XseoTests();
 function wp_strip_all_tags($s) { return strip_tags($s); }
+function esc_html($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+function esc_attr($s) { return esc_html($s); }
+function checked($value,$expected=true,$echo=true) { $result=$value==$expected?'checked="checked"':'';if($echo)echo $result;return $result; }
+
 function esc_url_raw($s,$protocols=[]) { return $s; }
 function wp_parse_url($s,$component=-1) { return parse_url($s,$component); }
 function get_bloginfo($key) { return $key==='name' ? 'Xenios Test' : 'Tagline'; }
@@ -65,6 +69,12 @@ $t->check(in_array(['remove','wp_head','wp_shortlink_wp_head',10],$GLOBALS['hook
 $t->check(in_array(['add','template_redirect',[Crawl::class,'blockFeed'],0],$GLOBALS['hooks'],true),'Feed block only on frontend template redirect');
 $t->check(!array_filter($GLOBALS['hooks'],fn($h)=>str_contains($h[1],'rest_authentication')||str_contains($h[1],'query_vars')||str_contains($h[1],'redirect_canonical')),'No API disabling or query parameter rewrite hook');
 $t->same(0,$GLOBALS['writes'],'Opt-in cleanup writes nothing at runtime');
+ob_start();Crawl::renderSettings();$crawlMarkup=ob_get_clean();
+$t->same(count(Crawl::groups())-1,substr_count($crawlMarkup,'<hr>'),'Crawl settings groups have horizontal dividers only between groups');
+$t->same(count(Crawl::groups()),substr_count($crawlMarkup,'class="xseo-crawl-group"'),'Crawl field groups retain semantic fieldsets');
+$t->check(str_contains($crawlMarkup,'name="xseo_crawl[_present]"')&&str_contains($crawlMarkup,'name="xseo_crawl[shortlink]" value="1" checked="checked"'),'Crawl presentation preserves save marker and checked field');
+$t->same(0,$GLOBALS['writes'],'Rendering crawl settings does not persist data');
+
 $t->same(['Link'=>'keep'],Crawl::headers(['x-PINGBACK'=>'remove','Link'=>'keep']),'Pingback header only removed');
 foreach (['global','comments','post_comments','author','post_type','category','tag','taxonomy','search'] as $kind) {
     $t->same(true,Crawl::feedDisabled(['feed_'.$kind=>true],$kind,'rss2'),'Granular feed block: '.$kind);
@@ -86,6 +96,14 @@ $t->same('Save 10% today',Migration::expand('rankmath','Save 10% today',[]),'Lit
 $t->same(null,Migration::expand('yoast','%%cf_secret%%',['title'=>'Title']),'Unknown Yoast variable rejected');
 $t->same(null,Migration::expand('rankmath','%customfield(secret)%',[]),'Unknown Rank Math function variable rejected');
 $t->same(null,Migration::expand('yoast','%%broken',[]),'Malformed Yoast variable rejected');
+$reason=null;
+$t->same(null,Migration::expand('yoast',str_repeat('%%title%%',7000),['title'=>str_repeat('x',65000)],$reason),'Repeated legacy variable cannot expand without a bound');
+$t->same('expanded value exceeds migration size limit',$reason,'Oversized expansion reports its actual cause');
+$t->same(null,Migration::expand('rankmath',str_repeat('x',60000).'%title%',['title'=>str_repeat('a',10000)],$reason),'Literal plus replacement bytes checked together');
+$t->same(['title'=>'expanded value exceeds migration size limit'],Migration::plan('rankmath','post','post',['title'=>str_repeat('%title%',4000)],['title'=>str_repeat('a',100)],[])['issues'],'Oversized import field is reported without truncation or saving');
+$t->same('Ordinary title',Migration::expand('rankmath','%title%',['title'=>'Ordinary title'],$reason),'Normal replacement still succeeds after oversized input');
+$t->same(null,$reason,'Successful expansion clears prior diagnostic');
+
 $t->same([true,false],Migration::indexing('yoast','post','page','1',[]),'Yoast explicit noindex');
 $t->same([false,false],Migration::indexing('yoast','post','page','2',['noindex-page'=>true]),'Yoast explicit index overrides inherited noindex');
 $t->same([true,false],Migration::indexing('yoast','term','category','default',['noindex-tax-category'=>true]),'Yoast inherited term noindex');

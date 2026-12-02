@@ -1,5 +1,33 @@
 # Xenios SEO versions
 
+## 2.0.0 — stable milestone (release preparation)
+
+- Release candidate test correction: separate the original sitemap option from legacy admin HTTP response fixtures, verify restoration and compare each stored option independently around the upgrade with non-default sitemap settings. No runtime changes or version bump. User-reported integration failure is diagnosed; full rerun pending.
+
+- Prepare the major stable release from the user-verified 1.8.2 baseline, with the same runtime behavior, declared requirements and storage schema. Only the plugin version header and runtime asset-version constant change in executable production PHP.
+- Synchronize readme stable tag; consolidate current installation, upgrade and uninstall guidance and document the release gate in `docs/release-2.0.0.md`.
+- Extend the existing test runner's package verification to compare shipped files and version identifiers. Extend disposable WordPress integration coverage for retained settings, metadata and redirect rules during table readiness repair and reuse after uninstall.
+- No new features, dependencies, storage keys, schema migration or publication. Complete v2.0.0 Docker and representative staging checks are required before tagging/releasing.
+
+Verification: v1.8.2 full suite user-confirmed 2026-12-02; v2.0.0 local PHP 1380/1380, Node suites, five report regressions, PHP/JS/shell syntax and production package integrity/version checks passed. Full `./test.sh` stopped at missing Docker (exit 127) after successful package/report checks. New WordPress lifecycle assertions and physical ZIP installation/upgrade remain pending.
+
+## 1.8.2 — final hardening and release readiness
+
+- Recognize PHP-normalized sensitive query names and array aliases in redirect protection. Explicit destination parameter families win over equivalent incoming names. Legacy absolute redirects across a scheme change no longer forward incoming query data.
+- Reuse exact-rule hits and misses within a sitemap batch, including local chain hops. Skip already excluded posts/terms and configured post taxonomy filters before generating redirect candidate permalinks; avoid bulk priming unrelated metadata. Keep native count/list filtering and request-local semantics.
+- Validate actual redirect index definitions (uniqueness, column order and full columns) during installation/repair. Reject unverified zero-row redirect saves; compare the source row byte-for-byte during chain optimization. No table migration or schema-version bump.
+- Bound SEO metadata template expansion during construction to 64 KiB with explicit oversized-value diagnostics. Preserve the four-field allowlist and additive migration semantics.
+- Add unit and real WordPress regression cases. No new functionality, storage keys, frontend assets, dependency or minimum-version changes.
+
+Verification: v1.8.1 full tests and visual result confirmed by user on 2026-12-02. Local v1.8.2 checks: 1380 PHP checks (207 metadata, 718 schema, 134 migration/crawl, 95 sitemap, 226 redirects), Node suites, five report regressions, PHP/JS syntax and production package integrity. The identical synthetic 100-rule shared-terminal fixture reduced database-double reads from 102 to 3; not a real database/TTFB benchmark. Docker was unavailable locally. User subsequently confirmed all v1.8.2 tests pass on 2026-12-02; representative live compatibility/performance checks are not exhaustively confirmed. See `docs/release-review.md` for residual risks and the v2.0.0 release gate. No publication performed.
+
+## 1.8.1 — coherent tabs and one-card layouts
+
+- Restyle Settings, Import / Export and unified content editor tabs with the same rounded, scoped design, preserving navigation and accessibility.
+- Use one outer card per Settings or Import / Export tab, with horizontal dividers between sections. Keep independent forms and visually distinct import completion/status notices. No database or frontend changes.
+
+Verification: 1343 local PHP checks, Node suites, five report regressions, syntax and production packaging pass; standalone Chromium layout checks with WordPress test doubles passed at 1200px and 390px. Added real WordPress tab layout integration assertions; Docker unavailable. Full user-side tests and visual verification pending.
+
 ## 1.8.0 — administration and UX
 
 - Menu: Schema Mappings, Redirect Rules, Import / Export, Settings (last). Independently saved SEO, Crawl, Sitemaps and Redirects tabs; move the URL tester under Redirects settings. SEO Metadata, Schema and Redirects transfer tabs. Preserve existing settings and legacy GET bookmarks.

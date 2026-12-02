@@ -182,17 +182,30 @@ final class Sitemap
     private static function redirectedIds(string $kind,string $type): array
     {
         if (!class_exists(Redirects::class)) return [];
-        $key=$kind.':'.$type;
+        // The scan's eligibility depends on the current taxonomy settings.
+        $rule=$kind==='post'?self::settings()['filters'][$type]??null:null;
+        $key=$kind.':'.$type.':'.hash('sha256',serialize($rule));
         if (array_key_exists($key,self::$redirectExclusions)) return self::$redirectExclusions[$key];
         try {
             if (!Redirects::hasManual()) return self::$redirectExclusions[$key]=[];
             global $wpdb;$cursor=0;$excluded=[];
             do {
-                $sql=$kind==='post'?$wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_type=%s AND post_status='publish' AND post_password='' AND ID>%d ORDER BY ID ASC LIMIT 250",$type,$cursor):$wpdb->prepare("SELECT term_id FROM {$wpdb->term_taxonomy} WHERE taxonomy=%s AND term_id>%d ORDER BY term_id ASC LIMIT 250",$type,$cursor);
+                // Never generate permalinks for content already excluded by
+                // Xenios flags or the configured post-type taxonomy filter.
+                if ($kind==='post') {
+                    $sql=$wpdb->prepare("SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type=%s AND p.post_status='publish' AND p.post_password='' AND p.ID>%d",$type,$cursor)
+                        .self::flagsSql($wpdb->postmeta,'post_id','p.ID').self::taxonomySql($rule,'p.ID').' ORDER BY p.ID ASC LIMIT 250';
+                } else {
+                    $sql=$wpdb->prepare("SELECT tt.term_id FROM {$wpdb->term_taxonomy} tt WHERE tt.taxonomy=%s AND tt.term_id>%d",$type,$cursor)
+                        .self::flagsSql($wpdb->termmeta,'term_id','tt.term_id').' ORDER BY tt.term_id ASC LIMIT 250';
+                }
                 $ids=$wpdb->get_col($sql);
                 if ($wpdb->last_error!==''||!is_array($ids)) throw new \RuntimeException('Sitemap candidate read failed.');
                 $ids=self::ids($ids);if (!$ids) break;
-                if ($kind==='post') _prime_post_caches($ids,true,true);else _prime_term_caches($ids,true);
+                // Core permalink generation needs the objects/relationships,
+                // not every ACF and plugin metadata value for the entire catalog.
+                // A custom permalink filter can still lazily load metadata.
+                if ($kind==='post') _prime_post_caches($ids,true,false);else _prime_term_caches($ids,false);
                 $urls=[];foreach ($ids as $id) $urls[$id]=$kind==='post'?get_permalink($id):get_term_link($id,$type);
                 array_push($excluded,...Redirects::redirectedUrls($urls));$cursor=end($ids);
             } while (count($ids)===250);
@@ -248,14 +261,18 @@ final class Sitemap
         $id = $wpdb->posts . '.ID';
         $where .= self::flagsSql($wpdb->postmeta, 'post_id', $id);
         $where .= self::canonicalSql($marker['canonical'] ?? null, $id);
-        $rule = $marker['rule'] ?? null;
-        if (is_array($rule) && in_array($rule['mode'] ?? '', ['include', 'exclude'], true)) {
-            $ids = self::ids($rule['terms'] ?? [], self::MAX_TERMS);
-            if (! $ids) return $where . ($rule['mode'] === 'include' ? ' AND 1=0' : '');
-            $not = $rule['mode'] === 'exclude' ? 'NOT ' : '';
-            $where .= " AND {$not}EXISTS (SELECT 1 FROM {$wpdb->term_relationships} xseo_sr INNER JOIN {$wpdb->term_taxonomy} xseo_st ON xseo_st.term_taxonomy_id=xseo_sr.term_taxonomy_id WHERE xseo_sr.object_id={$id} AND xseo_st.term_id IN (" . implode(',', $ids) . '))';
-        }
-        return $where;
+        return $where . self::taxonomySql($marker['rule'] ?? null,$id);
+    }
+
+    /** Share eligibility SQL between the native query and redirect scan. */
+    private static function taxonomySql($rule,string $id): string
+    {
+        if (!is_array($rule) || !in_array($rule['mode']??'', ['include','exclude'],true)) return '';
+        $ids=self::ids($rule['terms']??[],self::MAX_TERMS);
+        if (!$ids) return $rule['mode']==='include'?' AND 1=0':'';
+        global $wpdb;
+        $not=$rule['mode']==='exclude'?'NOT ':'';
+        return " AND {$not}EXISTS (SELECT 1 FROM {$wpdb->term_relationships} xseo_sr INNER JOIN {$wpdb->term_taxonomy} xseo_st ON xseo_st.term_taxonomy_id=xseo_sr.term_taxonomy_id WHERE xseo_sr.object_id={$id} AND xseo_st.term_id IN (".implode(',',$ids).'))';
     }
 
     public static function termClauses(array $clauses, array $taxonomies, array $args): array

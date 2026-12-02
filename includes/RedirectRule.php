@@ -53,6 +53,29 @@ final class RedirectRule
         return ['path'=>$path,'query'=>$query];
     }
 
+    /** PHP folds dots and spaces in top-level parameter names, strips leading
+     * spaces and interprets bracket notation as arrays. Also protect malformed
+     * bracket forms conservatively; e.g. access[token becomes access_token. */
+    private static function queryKeys(string $field): array
+    {
+        $key = ltrim(urldecode(explode('=', $field, 2)[0]), ' ');
+        $bracket = strpos($key, '[');
+        $root = str_replace(['.', ' '], '_', $bracket === false ? $key : substr($key, 0, $bracket));
+        if ($bracket !== false && strpos($key, ']', $bracket + 1) === false) {
+            return array_unique([$root, str_replace(['.', ' ', '['], '_', $key)]);
+        }
+        return [$root];
+    }
+
+    /** Match the configured PHP query separators, retaining raw field values. */
+    private static function queryFields(string $query): array
+    {
+        if ($query==='') return [];
+        static $pattern;
+        $pattern ??= '/[' . preg_quote('&' . (string) ini_get('arg_separator.input'), '/') . ']/';
+        return preg_split($pattern, $query) ?: [];
+    }
+
     /** Prevent routing on login, REST, sitemap, payment, and other operational URLs. */
     public static function protected(array $r): bool
     {
@@ -62,11 +85,13 @@ final class RedirectRule
         $decoded = rawurldecode($p);
         if (preg_match('~(?:^|/)(?:wp-admin|wp-json|wp-content|wp-includes|wp-login\.php|wp-cron\.php|xmlrpc\.php|wp-signup\.php|wp-activate\.php|checkout|cart|my-account|order-pay|order-received|wc-api)(?:/|$)~i',$decoded)
             || preg_match('~(?:^|/)(?:robots\.txt|favicon\.ico|(?:wp-)?sitemap[^/]*\.(?:xml|xsl))$~i',$decoded)) return true;
-        foreach (preg_split('/[&;]/',$r['query']) as $field) {
-            $key = strtolower(urldecode(explode('=',$field,2)[0]));
-            $key = str_replace(['.',' '],'_',$key);
-            $key = explode('[',$key,2)[0];
-            if (in_array($key,['rest_route','sitemap','sitemap-subtype','sitemap-stylesheet','preview','preview_id','preview_nonce','_wpnonce','nonce','action','wc-ajax','wc-api','add-to-cart','pay_for_order','order-pay','order-received','key','token','access_token','auth','password','redirect_to','oauth_token','code','state'],true)) return true;
+        if ($r['query']==='') return false;
+        // Also recognize semicolon separators even when the local PHP setup
+        // only accepts ampersands (intermediaries may parse them differently).
+        foreach (preg_split('/;/', $r['query']) as $part) foreach (self::queryFields($part) as $field) {
+            foreach (self::queryKeys($field) as $key) {
+                if (in_array(strtolower($key),['rest_route','sitemap','sitemap-subtype','sitemap-stylesheet','preview','preview_id','preview_nonce','_wpnonce','nonce','action','wc-ajax','wc-api','add-to-cart','pay_for_order','order-pay','order-received','key','token','access_token','auth','password','redirect_to','oauth_token','code','state'],true)) return true;
+            }
         }
         return false;
     }
@@ -246,11 +271,21 @@ final class RedirectRule
         if (str_starts_with($url,'/')) $url=home_url($url);
         if ($rule['forward_query'] && $r['query']!=='') {
             if (self::local($url)===null || self::protected($r)) return null;
-            // Do not append parameters after a fragment or duplicate a destination's explicit query keys.
+            // Legacy absolute destinations can still use HTTP on an HTTPS site.
+            // Do not leak incoming data across a scheme change. The redirect
+            // remains usable, with only its explicitly authored parameters.
+            if (strtolower((string)wp_parse_url($url,PHP_URL_SCHEME)) !== strtolower((string)wp_parse_url(home_url('/'),PHP_URL_SCHEME))) return $url;
+            // Explicit destination parameters win, including PHP-normalized
+            // names and entire array families (foo[], foo[bar], foo).
             [$before,$fragment]=array_pad(explode('#',$url,2),2,null);
             $existing=wp_parse_url($before,PHP_URL_QUERY)??'';
-            $keys=[]; foreach (explode('&',$existing) as $field) $keys[urldecode(explode('=',$field,2)[0])]=true;
-            $fields=array_filter(explode('&',$r['query']),static fn($f)=>$f!==''&&!isset($keys[urldecode(explode('=',$f,2)[0])]));
+            $keys=[];
+            foreach (self::queryFields($existing) as $field) foreach (self::queryKeys($field) as $key) $keys[$key]=true;
+            $fields=array_filter(self::queryFields($r['query']),static function ($field) use ($keys) {
+                if ($field==='') return false;
+                foreach (self::queryKeys($field) as $key) if (isset($keys[$key])) return false;
+                return true;
+            });
             if ($fields) $before.=(str_contains($before,'?')?'&':'?').implode('&',$fields);
             $url=$before.($fragment!==null?'#'.$fragment:'');
         }

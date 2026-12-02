@@ -139,7 +139,7 @@ final class RedirectAdmin
         if (!current_user_can('manage_options')) return;
         if (self::param($_GET,'notice')==='settings') echo '<div class="notice notice-success"><p>Redirect settings saved.</p></div>';
         if (!Redirects::ready()) {echo '<div class="notice notice-error"><p>Redirect storage is not ready.</p></div>';return;}
-        self::settingsForm();self::tester();
+        self::settingsForm();echo '<hr>';self::tester();
     }
     public static function renderTransfer(): void
     {
@@ -178,7 +178,7 @@ final class RedirectAdmin
     }
     private static function settingsForm(): void
     {
-        $s=Redirects::settings();echo '<section class="xseo-redirect-panel"><h2>Settings</h2>';self::form('settings');
+        $s=Redirects::settings();echo '<section class="xseo-tab-section"><h2>Settings</h2>';self::form('settings');
         echo '<p><label><input type="checkbox" name="enabled" value="1" '.checked($s['enabled'],true,false).'> Enable redirects</label></p><p><label><input type="checkbox" name="automatic" value="1" '.checked($s['automatic'],true,false).'> Automatically create permanent redirects when published content URLs change</label></p><p class="description">Automatic aliases follow the latest URL of a published post, page or public term, only on 404 requests. Manual rules take precedence. Disabling creation keeps existing aliases.</p><button class="button button-primary">Save settings</button></form></section>';
     }
     private static function editor(?array $row): void
@@ -215,7 +215,7 @@ final class RedirectAdmin
     }
     private static function tester(): void
     {
-        $test='';if (isset($_POST['xseo_test_url'])) {if (!self::auth(self::param($_POST,'_wpnonce'))) {self::fail('You cannot test redirects.',403);return;} $test=self::param($_POST,'xseo_test_url');}echo '<section class="xseo-redirect-panel"><h2>Test a URL</h2><p class="description">Checks stored rules and local chains without making a request. Automatic aliases are tested as if the source is a 404.</p><form method="post" action="'.esc_url(AdminUI::settingsUrl('redirects')).'">'.wp_nonce_field(self::ACTION,'_wpnonce',true,false).'<label class="screen-reader-text" for="xseo-r-test">Source URL</label><input id="xseo-r-test" name="xseo_test_url" class="regular-text code" value="'.esc_attr($test).'" placeholder="/old-url/" required maxlength="4096"> <button class="button">Test URL</button></form>';
+        $test='';if (isset($_POST['xseo_test_url'])) {if (!self::auth(self::param($_POST,'_wpnonce'))) {self::fail('You cannot test redirects.',403);return;} $test=self::param($_POST,'xseo_test_url');}echo '<section class="xseo-tab-section"><h2>Test a URL</h2><p class="description">Checks stored rules and local chains without making a request. Automatic aliases are tested as if the source is a 404.</p><form class="xseo-url-test-form" method="post" action="'.esc_url(AdminUI::settingsUrl('redirects')).'">'.wp_nonce_field(self::ACTION,'_wpnonce',true,false).'<label class="screen-reader-text" for="xseo-r-test">Source URL</label><input id="xseo-r-test" name="xseo_test_url" class="regular-text code" value="'.esc_attr($test).'" placeholder="/old-url/" required maxlength="4096"> <button class="button">Test URL</button></form>';
         if ($test!=='') {
             $url=str_starts_with($test,'/')&&!str_starts_with($test,'//')?home_url($test):$test;
             $r=RedirectRule::local($url);
@@ -230,7 +230,7 @@ final class RedirectAdmin
     }
     private static function transfer(): void
     {
-        echo '<section class="xseo-redirect-panel" id="xseo-redirect-transfer"><h2>Import / Export redirects</h2><h3>Rank Math</h3><p>Import existing Rank Math redirects from this database, even if Rank Math is inactive. Multiple sources become separate rules. Existing Xenios rules and original Rank Math data are preserved.</p>';
+        echo '<section class="xseo-tab-section" id="xseo-redirect-transfer"><h2>Import / Export redirects</h2><h3>Rank Math</h3><p>Import existing Rank Math redirects from this database, even if Rank Math is inactive. Multiple sources become separate rules. Existing Xenios rules and original Rank Math data are preserved.</p>';
         if (RedirectTransfer::rankMathAvailable()) {
             echo '<div id="xseo-redirect-migration" data-endpoint="'.esc_url(admin_url('admin-ajax.php')).'" data-nonce="'.esc_attr(wp_create_nonce(self::ACTION)).'"><p class="description">Current site: '.esc_html(home_url('/')).'. Current and recognized staging/production destinations are automatically made relative. Review any other destination domains after the dry run. Other domains stay absolute unless you explicitly convert them.</p><p><button type="button" class="button" data-action="scan">Dry run</button> <button type="button" class="button button-primary" data-action="apply" disabled>Import missing rules</button> <button type="button" class="button" data-action="stop" disabled>Stop after batch</button></p>'.AdminUI::progress().'<section class="xseo-domain-review" data-role="domains" hidden><h3>Review destination domains</h3><p>Choose whether each unfamiliar origin remains external or has its domain removed. The relative path is appended to the current WordPress home URL. Changing a choice requires another dry run. Choices are not saved.</p><div data-role="domain-list"></div></section><label for="xseo-r-report">Issues and notices (first 1000)</label><textarea id="xseo-r-report" rows="8" class="large-text code" data-role="report" readonly></textarea><p><button class="button" type="button" data-action="download" disabled>Download report</button></p></div>';
         } else echo '<p class="description">Rank Math redirect table not found.</p>';

@@ -27,3 +27,7 @@ All switches are independently disabled by default. Settings are in **Xenios SEO
 REST/search crawler rules and selected bot disallows modify WordPress's virtual robots.txt only; they are advisory, are not access control or deindexing, and do not modify a physical robots.txt. Existing directives are retained. Google-Extended is distinct from Google Search indexing. Only disable AdsBot if appropriate for the site's advertising. No internal search term rewriting, query parameter stripping, redirect rules, REST API route restrictions, background jobs or request logging. When another supported conflicting SEO plugin is active, Xenios crawl cleanup does not run.
 
 The sparse, non-autoloaded `xseo_crawl` option is the only new storage. Uninstall removes it. No metadata-import-specific records or database tables are required. The existing schema mapping transfer remains separately available on the same Import / Export screen.
+
+## v1.8.2 resource protection
+
+Metadata migration rejects input or expanded template values larger than 64 KiB. Replacement bytes are bounded while constructing the value, and excessive expansion is reported for review rather than silently truncating or saving it. The portable four-field allowlist, native slugs, source data and existing Xenios values remain unchanged.

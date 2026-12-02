@@ -28,3 +28,26 @@ while IFS= read -r entry || [[ -n "$entry" ]]; do
     esac
 done < "$TEMP/list"
 echo 'PASS: Installable ZIP structure and production-only allowlist.'
+
+# Compare the actual installable payload to the source files, including all
+# runtime modules and assets, not only the required-file smoke list.
+unzip -q "$TEMP/plugin.zip" -d "$TEMP/extracted"
+while IFS= read -r entry || [[ -n "$entry" ]]; do
+    [[ "$entry" != */ ]] || continue
+    if ! cmp -s "$ROOT/${entry#xenios-seo/}" "$TEMP/extracted/$entry"; then
+        printf 'FAIL: packaged file differs from source: %s\n' "$entry" >&2
+        exit 1
+    fi
+done < "$TEMP/list"
+echo 'PASS: Packaged runtime files match the source.'
+
+ENTRY="$TEMP/extracted/xenios-seo/xenios-seo.php"
+README="$TEMP/extracted/xenios-seo/readme.txt"
+HEADER_VERSION="$(awk '/^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*/ {sub(/^.*Version:[[:space:]]*/, ""); sub(/[[:space:]].*$/, ""); print; exit}' "$ENTRY")"
+RUNTIME_VERSION="$(sed -n "s/^define('XSEO_VERSION', '\\([^']*\\)');$/\\1/p" "$ENTRY")"
+STABLE_VERSION="$(awk '/^Stable tag:[[:space:]]*/ {sub(/^Stable tag:[[:space:]]*/, ""); sub(/[[:space:]].*$/, ""); print; exit}' "$README")"
+if [[ -z "$HEADER_VERSION" || "$HEADER_VERSION" != "$RUNTIME_VERSION" || "$HEADER_VERSION" != "$STABLE_VERSION" ]]; then
+    printf 'FAIL: release versions differ (header=%s, runtime=%s, stable tag=%s)\n' "$HEADER_VERSION" "$RUNTIME_VERSION" "$STABLE_VERSION" >&2
+    exit 1
+fi
+printf 'PASS: Packaged header, runtime version and stable tag agree (%s).\n' "$HEADER_VERSION"

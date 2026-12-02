@@ -190,8 +190,11 @@ final class Crawl
     {
         $settings = self::sanitize(get_option(self::OPTION, []));
         echo '<input type="hidden" name="xseo_crawl[_present]" value="1">';
+        $first = true;
         foreach (self::groups() as $heading => $group) {
-            echo '<fieldset style="margin-bottom:20px"><legend><strong>' . esc_html($heading) . '</strong></legend>';
+            if (! $first) echo '<hr>';
+            $first = false;
+            echo '<fieldset class="xseo-crawl-group"><legend><strong>' . esc_html($heading) . '</strong></legend>';
             foreach ($group as $key => $label) {
                 echo '<p><label><input type="checkbox" name="xseo_crawl[' . esc_attr($key) . ']" value="1" ' . checked(! empty($settings[$key]), true, false) . '> ' . esc_html($label) . '</label></p>';
             }
