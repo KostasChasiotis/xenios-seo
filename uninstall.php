@@ -12,3 +12,7 @@ delete_option('xseo_schema_mappings');
 delete_option('xseo_crawl');
 
 delete_option('xseo_sitemap');
+
+// Preserve authored redirect rules; a later activation verifies/reuses the table.
+delete_option('xseo_redirects');
+delete_option('xseo_redirects_db_version');

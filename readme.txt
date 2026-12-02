@@ -2,18 +2,18 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 1.6.0
+Stable tag: 1.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Lightweight WordPress metadata controls. No crawling, scoring, tracking or custom tables.
+Lightweight WordPress metadata controls. No crawling, scoring or tracking. One indexed table for redirect rules.
 
 == Description ==
 
 * Unified Xenios SEO metabox in Classic Editor and Gutenberg, and a matching native term editor, with SEO and administrator-only Schema tabs.
 * Preview Google, Meta and X/Twitter cards above the post metadata fields as values change; saved body/permalink fallbacks refresh on save.
 * Empty titles use the post title and site name; empty descriptions use the stored excerpt or content when available.
-* Featured images supply Open Graph and Twitter images, with an optional Media Library fallback in Xenios SEO > SEO Settings.
+* Featured images supply Open Graph and Twitter images, with an optional Media Library fallback in Xenios SEO > Settings > SEO.
 * Open Graph and Twitter metadata is emitted for public singular content, including a static homepage. Optional canonical URL overrides and noindex use the core WordPress canonical and robots filters without duplicate output or redirects.
 * Edit title, description, canonical and noindex for existing categories, tags and public, viewable custom taxonomy terms in their native edit screens. Term archives use the global social image and self-canonical pagination.
 * The posts index uses the assigned posts page's existing SEO fields and featured image, or site name, tagline and global social image for the latest-posts homepage. Both use pagination-aware canonicals and titles.
@@ -21,6 +21,7 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 * Import compatible Yoast and Rank Math SEO metadata from the dedicated Import / Export submenu, with dry run, additive batches and conflict reporting.
 * Opt-in crawl cleanup for discovery links, feed endpoints, emoji resources and virtual robots.txt; no REST API disabling or URL parameter cleanup.
 * Native XML sitemap management: select public post types, taxonomies and authors, filter post types by taxonomy terms and exclude individual content. Excludes noindex, protected and off-canonical entries before pagination. No crawling or generated XML files.
+* Manage indexed exact and pattern redirects, optional automatic URL-change aliases, CSV transfer and Rank Math redirect migration; exclude redirected URLs from native sitemaps.
 * Import/export central schema mappings as versioned JSON. New mappings are disabled and existing mappings are not overwritten.
 * Known conflicting SEO plugins take precedence; the standalone Xenios Schema plugin suppresses Xenios SEO structured data while active.
 
@@ -28,7 +29,7 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 
 1. Upload the installable xenios-seo.zip from Plugins > Add New > Upload Plugin.
 2. Activate Xenios SEO.
-3. Optionally choose a default social thumbnail in Xenios SEO > SEO Settings.
+3. Optionally choose a default social thumbnail in Xenios SEO > Settings > SEO.
 
 == Frequently Asked Questions ==
 
@@ -36,9 +37,28 @@ Lightweight WordPress metadata controls. No crawling, scoring, tracking or custo
 No. Metadata is calculated only when the relevant page is requested.
 
 = Does it create database tables? =
-No. It uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata.
+One indexed table for redirects; SEO metadata still uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata and redirect rules.
 
 == Changelog ==
+
+= 1.8.0 =
+* Reorganize the Xenios SEO menu into Schema Mappings, Redirect Rules, Import / Export and Settings, with independent settings and transfer tabs.
+* Automatically recognize current and staging/production destinations during Rank Math import; review other origins explicitly.
+* Add read-only redirect chain inspection and explicit safe individual/bulk shortening.
+* Consistent scoped cards, progress and completion summaries. No storage changes, new dependencies or frontend assets.
+
+= 1.7.2 =
+* Return an explicit 404 for disabled author sitemap requests.
+* Correct the case-insensitive redirect integration fixture lookup and append failed test details after the final status in results.md.
+
+= 1.7.1 =
+* Store new same-site redirect destinations as portable relative paths.
+* Accept an explicit original site URL during Rank Math import and aggregate external-forwarding notices. Existing rules remain untouched.
+
+= 1.7.0 =
+* Add indexed redirect rules, URL testing, CSV transfer and compatible Rank Math redirect migration.
+* Add optional automatic 404-only aliases for published URL changes and native sitemap filtering for manual redirect sources.
+* No request logging, ordinary frontend database writes, external requests or background jobs.
 
 = 1.6.0 =
 * Extend native WordPress sitemaps with configurable providers, direct taxonomy membership rules, and individual post/term exclusion controls.

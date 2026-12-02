@@ -1,0 +1,12 @@
+.xseo-admin .xseo-redirect-panel { background:#fff; border:1px solid #dcdcde; padding:16px 20px; margin:18px 0; }
+.xseo-admin .xseo-redirect-panel h2 {margin-top:0;}
+.xseo-admin .xseo-redirect-filters, .xseo-admin .xseo-redirect-paging {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;}
+.xseo-admin .xseo-redirect-table {overflow-x:auto;}
+.xseo-admin .xseo-redirect-table table {min-width:620px;table-layout:fixed;}
+.xseo-admin .xseo-redirect-table th:nth-child(1), .xseo-admin .xseo-redirect-table th:nth-child(2) {width:32%;}
+.xseo-admin .xseo-redirect-table td {overflow-wrap:anywhere;}
+.xseo-admin .xseo-inline-form {display:inline;margin:0;}
+.xseo-admin .xseo-inline-form button {margin-right:5px;}
+.xseo-admin .xseo-csv-upload {margin-top:12px;}
+.xseo-admin .xseo-redirect-panel [hidden] {display:none!important;}
+@media (max-width:782px) {.xseo-admin .xseo-redirect-panel {padding:12px;} .xseo-admin .xseo-redirect-filters input {max-width:100%;} .xseo-admin .xseo-redirect-panel .regular-text {max-width:100%;}}

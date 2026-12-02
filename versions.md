@@ -1,5 +1,40 @@
 # Xenios SEO versions
 
+## 1.8.0 — administration and UX
+
+- Menu: Schema Mappings, Redirect Rules, Import / Export, Settings (last). Independently saved SEO, Crawl, Sitemaps and Redirects tabs; move the URL tester under Redirects settings. SEO Metadata, Schema and Redirects transfer tabs. Preserve existing settings and legacy GET bookmarks.
+- Rank Math migration automatically normalizes current-site and recognized staging/production destinations. Group other origins for explicit review; keep them absolute by default. Choices remain per run; changing them requires a fresh dry run. Existing rules are not overwritten.
+- Inspect stored manual exact redirect chains locally, visualize paths and flag loops/ambiguous chains. Explicit individual/bulk optimization of safely resolvable local permanent chains revalidates the reviewed revision. No HTTP fetching or automatic rewriting.
+- Shared admin cards, scoped status badges, progress and completion reports for all import types; native WP controls retained. No changes to unrelated WordPress pages, schema/storage or frontend assets.
+
+Verification: 1339 local PHP checks (207 metadata, 718 schema, 124 migration, 95 sitemap, 195 redirects), Node suites, five report-runner regressions, syntax and production packaging pass. Added WordPress menu/tab, permissions and redirect chain integration checks; Docker unavailable. User verified v1.7.0 E2E and v1.7.2 live Rank Math migration. Final review after v1.8.0 verification.
+
+## 1.7.2 — integration fixes and failure appendix
+
+- Explicitly return HTTP 404 for the disabled native author sitemap route, before core rendering, without interfering with other routes or known SEO conflicts.
+- Correct the Rank Math integration fixture to query the case-insensitive source key; the stored redirect and portability engine need no change. Add stored identity and real HTTP redirect checks.
+- Append failing assertions, multiline expected/actual details, non-assertion error tails and cleanup failures after the final status in `results.md`. Preserve full logs, existing fail-fast behavior and exit status; add deterministic runner regressions.
+- No database or redirect semantics changes.
+
+Verification: v1.7.1 user-side integration reported two failures, addressed here. Local PHP 1290 checks (95 sitemap, 152 redirect), Node suites, five report-runner checks, syntax and production packaging pass. Docker / real WordPress HTTP verification remains pending. Final security/performance/compatibility review moves to v1.7.3.
+
+## 1.7.1 — portable redirect migration
+
+- Normalize new same-site absolute redirect destinations to site-relative paths at validation/save time, preserving query strings, fragments and regex captures.
+- Add an optional, stateless original-site home URL to Rank Math dry run and apply; matching original-site destinations and absolute exact sources become site-relative. No domain guessing or change to genuine external destinations.
+- Aggregate external query-forwarding notices in the report counts, keeping detailed issues for conflicts and invalid rules. Changing the original site URL requires a fresh dry run. Existing rules and source data are never overwritten; legacy equivalent absolute current-site rules count as unchanged.
+- No database schema, options or metadata changes.
+
+Verification: v1.7.0 full E2E user-confirmed on 2026-12-02. Local PHP 1278 checks (149 redirect checks), Node suites, syntax and production packaging pass for v1.7.1; new real WordPress HTTP/AJAX tests added but Docker unavailable here. Live staging import and full `./test.sh` pending. Final review moves to v1.7.2.
+
+## 1.7.0 — redirect management
+
+- Indexed per-site redirect table; exact, starts/ends/contains and bounded regex matching, HTTP 301/302/307/308/410/451, rule status, explicit same-site query forwarding, local URL tester, chain/loop safeguards and protected request contexts.
+- Additive Rank Math redirect migration and CSV import/export with dry runs, compatibility reporting and no changes to source data. Manual rules take precedence over opt-in automatic 404-only aliases for direct published URL changes. Automatic aliases dynamically resolve the latest owner URL.
+- Integrate manual redirect exclusions with native sitemap counts and pagination. One dedicated table and two non-autoloaded options; no logging, ordinary frontend writes, external calls or background jobs. Limits, migration differences, automatic alias scope and sitemap performance tradeoffs documented in `docs/redirects.md`.
+
+Verification: 207 metadata + 712 schema + 124 migration/crawl + 86 sitemap + 109 redirect checks (1238 total), dependency-free Node suites, PHP/JS syntax and production packaging. Added real WordPress SQL/HTTP, migration fixture, permissions, automatic alias and sitemap tests; not executed here (Docker unavailable). User confirmed full E2E passes on 2026-12-02; live Rank Math migration revealed staging/production hostname differences, addressed in v1.7.1.
+
 ## 1.6.0 — native XML sitemap management
 
 - Add Sitemaps submenu, global and per-provider visibility, direct taxonomy membership include/exclude filters, and searchable individual exclusion/restore controls shared with the unified editor.

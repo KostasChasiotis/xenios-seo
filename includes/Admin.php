@@ -24,6 +24,7 @@ class Admin
         add_action('admin_enqueue_scripts', [__CLASS__, 'enqueue_editor_assets']);
         // Run before WordPress checks permission for the old Settings URL.
         add_action('admin_menu', [__CLASS__, 'redirect_legacy_settings'], 1);
+        add_action('admin_enqueue_scripts', [__CLASS__, 'enqueue_admin_style']);
     }
 
     public static function enqueue_editor_assets($hook)
@@ -44,21 +45,31 @@ class Admin
 
     public static function maybe_enqueue_settings_media($hook)
     {
-        if (self::$settings_hook && $hook === self::$settings_hook) wp_enqueue_media();
+        if (self::$settings_hook && $hook === self::$settings_hook && self::settingsTab() === 'seo') wp_enqueue_media();
+    }
+
+    public static function settingsTab(): string { return AdminUI::tab(AdminUI::SETTINGS_TABS, 'seo'); }
+    public static function isSettingsHook($hook): bool { return self::$settings_hook && $hook === self::$settings_hook; }
+    public static function enqueue_admin_style($hook): void
+    {
+        if (! current_user_can('manage_options')) return;
+        if (in_array($hook, [self::$settings_hook, \XeniosSEO\Schema\Admin::menuHook(), Migration::menuHook(), RedirectAdmin::menuHook()], true) && $hook) {
+            wp_enqueue_style('xseo-admin-ui', XSEO_URL . 'assets/admin-ui.css', [], XSEO_VERSION);
+            wp_enqueue_script('xseo-admin-ui', XSEO_URL . 'assets/admin-ui.js', [], XSEO_VERSION, true);
+        }
     }
 
     public static function add_settings_page()
     {
         $icon_file = XSEO_DIR . 'assets/menu-icon.svg';
         $svg = is_readable($icon_file) ? file_get_contents($icon_file) : false;
-        self::$settings_hook = add_menu_page(
-            __('SEO Settings', 'xenios-seo'), __('Xenios SEO', 'xenios-seo'),
-            'manage_options', 'xenios-seo', [__CLASS__, 'render_settings_page'],
-            $svg ? 'data:image/svg+xml;base64,' . base64_encode($svg) : 'dashicons-visibility'
-        );
-        // No callback here: the parent already registers the same page callback.
-        add_submenu_page('xenios-seo', __('SEO Settings', 'xenios-seo'), __('SEO Settings', 'xenios-seo'),
-            'manage_options', 'xenios-seo');
+        $hook = add_menu_page('Xenios SEO — Schema Mappings', 'Xenios SEO', 'manage_options', AdminUI::PARENT,
+            [\XeniosSEO\Schema\Admin::class, 'settings'],
+            $svg ? 'data:image/svg+xml;base64,' . base64_encode($svg) : 'dashicons-visibility');
+        \XeniosSEO\Schema\Admin::menu($hook);
+        RedirectAdmin::menu();
+        Migration::menu();
+        self::$settings_hook = add_submenu_page(AdminUI::PARENT, 'Xenios SEO — Settings', 'Settings', 'manage_options', AdminUI::SETTINGS, [__CLASS__, 'render_settings_page']);
         if (self::$settings_hook) add_action('load-' . self::$settings_hook, [Meta::class, 'prepare_settings']);
     }
 
@@ -66,12 +77,13 @@ class Admin
     public static function redirect_legacy_settings(): void
     {
         global $pagenow;
-        if ($pagenow !== 'options-general.php' || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'
+        if (!in_array($pagenow, ['options-general.php','admin.php'], true) || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'
             || ! current_user_can('manage_options')) return;
         $page = $_GET['page'] ?? '';
-        if (! in_array($page, ['xenios-seo', 'xenios-seo-schema'], true)) return;
+        if ($page === 'xenios-seo-sitemaps') { wp_safe_redirect(AdminUI::settingsUrl('sitemaps', isset($_GET['updated']) && $_GET['updated']==='1' ? ['updated'=>'1'] : [])); exit; }
+        if ($pagenow !== 'options-general.php' || ! in_array($page, ['xenios-seo', 'xenios-seo-schema'], true)) return;
         $args = ['page' => $page];
-        foreach (['view', 'mapping', 'schema', 'updated', 'settings-updated', 'added', 'skipped', 'reset'] as $key) {
+        foreach (['tab', 'view', 'mapping', 'schema', 'updated', 'settings-updated', 'added', 'skipped', 'reset'] as $key) {
             if (isset($_GET[$key]) && is_string($_GET[$key])) $args[$key] = sanitize_text_field(wp_unslash($_GET[$key]));
         }
         wp_safe_redirect(add_query_arg($args, admin_url('admin.php')));
@@ -97,11 +109,11 @@ class Admin
             'xseo',
             'xseo_main'
         );
-        register_setting('xseo', Crawl::OPTION, ['type' => 'array', 'sanitize_callback' => [Crawl::class, 'sanitize']]);
+        register_setting('xseo_crawl', Crawl::OPTION, ['type' => 'array', 'sanitize_callback' => [Crawl::class, 'sanitize']]);
         add_settings_section('xseo_crawl', __('Crawl Optimization', 'xenios-seo'), static function () {
             echo '<p>Optional cleanup of unused WordPress features. Enable only what your website does not need.</p>';
-        }, 'xseo');
-        add_settings_field('xseo_crawl_options', __('Cleanup settings', 'xenios-seo'), [Crawl::class, 'renderSettings'], 'xseo', 'xseo_crawl');
+        }, 'xseo_crawl');
+        add_settings_field('xseo_crawl_options', __('Cleanup settings', 'xenios-seo'), [Crawl::class, 'renderSettings'], 'xseo_crawl', 'xseo_crawl');
     }
 
     /** Settings field: Media Library picker with preview; stores attachment ID */
@@ -111,13 +123,13 @@ class Admin
         $img_url = $attachment_id ? wp_get_attachment_image_url($attachment_id, 'medium') : '';
 ?>
         <style>
-            .xseo-media-wrap {
+            .xseo-admin .xseo-media-wrap {
                 display: flex;
                 align-items: center;
                 gap: 12px;
             }
 
-            .xseo-media-thumb {
+            .xseo-admin .xseo-media-thumb {
                 width: 80px;
                 height: 80px;
                 border: 1px solid #ccd0d4;
@@ -129,17 +141,17 @@ class Admin
                 border-radius: 4px;
             }
 
-            .xseo-media-thumb img {
+            .xseo-admin .xseo-media-thumb img {
                 max-width: 100%;
                 max-height: 100%;
                 display: block;
             }
 
-            .xseo-media-actions .button {
+            .xseo-admin .xseo-media-actions .button {
                 margin-right: 6px;
             }
 
-            .xseo-media-subtle {
+            .xseo-admin .xseo-media-subtle {
                 font-size: 12px;
                 opacity: .8;
                 margin-top: 4px;
@@ -228,17 +240,24 @@ class Admin
     }
 
     public static function render_settings_page()
-    { ?>
-        <div class="wrap">
-            <h1><?php echo esc_html__('Xenios SEO — SEO Settings', 'xenios-seo'); ?></h1>
-            <p><a href="<?php echo esc_url(admin_url('admin.php?page=xenios-seo-schema')); ?>"><?php echo esc_html__('Manage structured data mappings', 'xenios-seo'); ?></a></p>
-            <form action="options.php" method="post">
-                <?php settings_fields('xseo');
-                do_settings_sections('xseo');
-                submit_button(); ?>
-            </form>
-        </div>
-    <?php }
+    {
+        if (! current_user_can('manage_options')) return;
+        $tab=self::settingsTab();
+        echo '<div class="wrap xseo-admin"><h1>Xenios SEO — Settings</h1>';
+        AdminUI::tabs(AdminUI::SETTINGS,AdminUI::SETTINGS_TABS,$tab);
+        if ($tab==='sitemaps') SitemapAdmin::render();
+        elseif ($tab==='redirects') RedirectAdmin::renderSettings();
+        else {
+            $group=$tab==='crawl'?'xseo_crawl':'xseo';
+            settings_errors();
+            echo '<section class="xseo-card"><form action="options.php" method="post">';
+            settings_fields($group);
+            do_settings_sections($group);
+            submit_button();
+            echo '</form></section>';
+        }
+        echo '</div>';
+    }
 
     public static function add_metabox($post_type, $post)
     {

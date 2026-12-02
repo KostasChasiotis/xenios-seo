@@ -7,3 +7,5 @@ php "$SCRIPT_DIR/schema-unit.php"
 php "$SCRIPT_DIR/migration-unit.php"
 
 php "$SCRIPT_DIR/sitemap-unit.php"
+
+php "$SCRIPT_DIR/redirect-unit.php"

@@ -12,7 +12,6 @@ final class Admin
 {
     private static $settingsHook = false;
     public static function init(): void {
-        add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_xseo_save_schemas', [self::class, 'saveSettings']);
         add_action('admin_post_xseo_export_schemas', [self::class, 'exportSettings']);
         add_action('admin_post_xseo_import_schemas', [self::class, 'importSettings']);
@@ -21,9 +20,11 @@ final class Admin
         add_action('save_post', [self::class, 'savePost'], 20, 2);
         add_action('edited_term', [self::class, 'saveTerm'], 20, 3);
     }
-    public static function menu(): void {
-        self::$settingsHook = add_submenu_page('xenios-seo', 'Xenios SEO — Schema Mappings', 'Schema Settings', 'manage_options', 'xenios-seo-schema', [self::class, 'settings']);
+    public static function menu($hook): void {
+        self::$settingsHook = $hook;
+        add_submenu_page(\XeniosSEO\AdminUI::PARENT, 'Xenios SEO — Schema Mappings', 'Schema Mappings', 'manage_options', \XeniosSEO\AdminUI::PARENT);
     }
+    public static function menuHook() {return self::$settingsHook;}
     public static function assets(string $hook): void {
         if (! current_user_can('manage_options')) { return; }
         $screen = get_current_screen();
@@ -107,7 +108,7 @@ final class Admin
         } catch (\Throwable $error) {
             wp_die(esc_html($error->getMessage()), 'Schema import failed', ['back_link' => true, 'response' => 400]);
         }
-        wp_safe_redirect(\XeniosSEO\Migration::url(['updated' => 'imported', 'added' => $plan['added'], 'skipped' => $plan['skipped'], 'reset' => $plan['reset']]));
+        wp_safe_redirect(\XeniosSEO\Migration::url(['tab'=>'schema', 'updated' => 'imported', 'added' => $plan['added'], 'skipped' => $plan['skipped'], 'reset' => $plan['reset']]));
         exit;
     }
     /** Authenticated, read-only sample search and preview. Never calls saveSettings or saveLocal. */
@@ -184,13 +185,13 @@ final class Admin
         wp_nonce_field('xseo_schema_export');
         submit_button('Export mappings', 'secondary', 'submit', false);
         echo '</form><hr><h2>Import</h2><p>Import a Xenios SEO JSON export (maximum 100 mappings and 512 KiB of configuration). New mappings are disabled until you review and enable them. Identical existing mappings are skipped; a different mapping with the same ID rejects the entire import. Existing mappings and local overrides are never overwritten.</p>';
-        echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xseo_import_schemas"><input type="hidden" name="xseo_schema_revision" value="' . esc_attr(MappingRepository::revision($mappings)) . '">';
+        echo '<form class="xseo-import-form" method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="xseo_import_schemas"><input type="hidden" name="xseo_schema_revision" value="' . esc_attr(MappingRepository::revision($mappings)) . '">';
         wp_nonce_field('xseo_schema_import');
         echo '<p><label for="xseo_schema_file">JSON export file</label><br><input id="xseo_schema_file" type="file" name="xseo_schema_file" accept=".json,application/json" required></p>';
         echo '<p><label><input type="checkbox" name="xseo_retain_site_ids" value="1"> Retain static media and post IDs (only for the same database)</label></p>';
         echo '<p class="description">By default, static attachment IDs and static post-ID values are cleared; explicit image URLs in simple lists are retained. Other URLs, ACF field names, scope targets and static values are copied as configured. Check all site-specific values, referenced mappings and content types before enabling. No files or images are downloaded.</p>';
         submit_button('Import mappings');
-        echo '</form>';
+        echo '<div class="xseo-import-status" data-role="upload-status" role="status" aria-live="polite"></div></form>';
     }
     public static function settings(): void {
         if (! current_user_can('manage_options')) { return; }
@@ -198,7 +199,7 @@ final class Admin
         $view = self::queried('view');
         $id = self::queried('mapping');
         $labels = SchemaRegistry::selectableLabels();
-        echo '<div class="wrap xseo-schema-settings">';
+        echo '<div class="wrap xseo-admin xseo-schema-settings">';
         if (defined('XENIOS_SCHEMA_VERSION') || \XeniosSEO\Compat::conflicting_seo_active()) { echo '<div class="notice notice-warning"><p>Another SEO/schema plugin is active. Xenios SEO structured data will not be rendered until that plugin is deactivated.</p></div>'; }
         if ($view === 'transfer') {
             self::transferForm($mappings);
@@ -267,7 +268,7 @@ final class Admin
         };
     }
     private static function mappingList(array $mappings, array $labels): void {
-        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a> <a class="page-title-action" href="' . esc_url(\XeniosSEO\Migration::url()) . '">Import / Export</a><hr class="wp-header-end">';
+        echo '<h1 class="wp-heading-inline">Xenios SEO — Schema Mappings</h1> <a class="page-title-action" href="' . esc_url(self::url(['view' => 'add'])) . '">Add New Schema</a> <a class="page-title-action" href="' . esc_url(\XeniosSEO\Migration::url(['tab'=>'schema'])) . '">Import / Export</a><hr class="wp-header-end">';
         $updated = self::queried('updated');
         if (in_array($updated, ['saved', 'deleted'], true)) { echo '<div class="notice notice-success is-dismissible"><p>' . ($updated === 'saved' ? 'Schema mapping saved.' : 'Schema mapping deleted.') . '</p></div>'; }
         if ($updated === 'imported') {
@@ -286,7 +287,7 @@ final class Admin
             echo '<div class="row-actions">' . ($available ? '<span class="edit"><a href="' . esc_url($edit) . '">Edit</a> | </span>' : '') . '<span class="trash"><a href="' . esc_url($delete) . '">Delete</a></span></div></td>';
             echo '<td data-colname="Schema type">' . esc_html($labels[$mapping['schema']] ?? $mapping['schema']) . '</td>';
             echo '<td data-colname="Applies to">' . esc_html(self::scopeLabel($mapping)) . '</td>';
-            echo '<td data-colname="Status">' . ($available ? (! empty($mapping['enabled']) ? 'Enabled' : 'Disabled') : 'Unavailable') . '</td>';
+            echo '<td data-colname="Status"><span class="xseo-status-pill' . ($available ? (! empty($mapping['enabled']) ? ' is-success' : '') : ' is-warning') . '">' . ($available ? (! empty($mapping['enabled']) ? 'Enabled' : 'Disabled') : 'Unavailable') . '</span></td>';
             echo '<td data-colname="Mapped properties">' . count($mapping['fields']) . '</td></tr>';
         }
         echo '</tbody></table>';

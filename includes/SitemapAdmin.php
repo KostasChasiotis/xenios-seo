@@ -12,25 +12,19 @@ final class SitemapAdmin
 
     public static function init(): void
     {
-        add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('admin_post_xseo_save_sitemap', [self::class, 'save']);
         add_action('wp_ajax_xseo_sitemap_content', [self::class, 'ajax']);
     }
 
-    public static function menu(): void
-    {
-        self::$hook = add_submenu_page('xenios-seo', 'Sitemaps', 'Sitemaps', 'manage_options', self::PAGE, [self::class, 'render']);
-    }
-
     public static function assets($hook): void
     {
-        if (! self::$hook || $hook !== self::$hook) return;
+        if (! Admin::isSettingsHook($hook) || Admin::settingsTab() !== 'sitemaps' || !current_user_can('manage_options')) return;
         wp_enqueue_script('xseo-sitemap', XSEO_URL . 'assets/sitemap-admin.js', [], XSEO_VERSION, true);
         wp_enqueue_style('xseo-sitemap', XSEO_URL . 'assets/sitemap-admin.css', [], XSEO_VERSION);
     }
 
-    public static function url(): string { return admin_url('admin.php?page=' . self::PAGE); }
+    public static function url(): string { return AdminUI::settingsUrl('sitemaps'); }
 
     private static function posted(string $key): string
     {
@@ -109,7 +103,7 @@ final class SitemapAdmin
         $state = ['url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('xseo_sitemap_content'), 'types' => [], 'taxonomies' => []];
         foreach ($types as $key => $type) $state['types'][$key] = $type->label;
         foreach ($taxonomies as $key => $taxonomy) $state['taxonomies'][$key] = $taxonomy->label;
-        echo '<div class="wrap xseo-sitemap-settings"><h1>Xenios SEO — Sitemaps</h1>';
+        echo '<div class="xseo-sitemap-settings xseo-card"><h2>XML Sitemaps</h2>';
         echo '<script type="application/json" id="xseo-sitemap-config">' . wp_json_encode($state, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) . '</script>';
         if (isset($_GET['updated']) && $_GET['updated'] === '1') echo '<div class="notice notice-success is-dismissible"><p>Sitemap settings saved.</p></div>';
         if (Compat::conflicting_seo_active()) echo '<div class="notice notice-warning"><p>Another SEO plugin is active. Its sitemap behavior takes precedence.</p></div>';

@@ -315,34 +315,42 @@ function add_menu_page($title,$menu,$cap,$slug,$callback,$icon) { $GLOBALS['xseo
 function add_submenu_page($parent,$title,$menu,$cap,$slug,$callback='') { $GLOBALS['xseo_test_submenu'][]=[$parent,$title,$menu,$cap,$slug,$callback];return $parent===$slug?'toplevel_page_'.$slug:'xenios-seo_page_'.$slug; }
 function add_action($hook,$callback,$priority=10,$args=1) { $GLOBALS['xseo_test_actions'][]=[$hook,$callback,$priority,$args]; }
 function add_meta_box($id,$title,$callback,$screen,$context,$priority,$args) { $GLOBALS['xseo_test_boxes'][]=[$id,$title,$callback,$screen,$context,$priority,$args]; }
-require_once XSEO_DIR.'includes/Admin.php';
+foreach (['AdminUI','Migration','RedirectAdmin','SitemapAdmin','Admin'] as $class) require_once XSEO_DIR.'includes/'.$class.'.php';
 $schemaAssets=\XeniosSEO\Schema\Admin::class;
 \XeniosSEO\Admin::init();$schemaAssets::init();
 $hooks=array_column($GLOBALS['xseo_test_actions'],0);
 $t->same(1,count(array_filter($hooks,fn($hook)=>$hook==='add_meta_boxes')),'Only one post metabox registration hook');
 $t->same(1,count(array_filter($hooks,fn($hook)=>$hook==='current_screen')),'Only one term editor registration hook');
 $t->check(!in_array('enqueue_block_editor_assets',$hooks,true),'No duplicate Gutenberg sidebar registration');
-\XeniosSEO\Admin::add_settings_page();$schemaAssets::menu();
-$t->same(['SEO Settings','Xenios SEO','manage_options','xenios-seo'],array_slice($GLOBALS['xseo_test_menu'][0],0,4),'Primary Xenios SEO menu uses the existing settings slug');
+\XeniosSEO\Admin::add_settings_page();
+$t->same(['Xenios SEO — Schema Mappings','Xenios SEO','manage_options','xenios-seo-schema'],array_slice($GLOBALS['xseo_test_menu'][0],0,4),'Primary Xenios SEO menu opens Schema Mappings');
 $icon=$GLOBALS['xseo_test_menu'][0][5];
 $t->same('data:image/svg+xml;base64,'.base64_encode(file_get_contents(XSEO_DIR.'assets/menu-icon.svg')),$icon,'Menu uses supplied packaged SVG');
-$t->same(['SEO Settings','Schema Settings'],array_column($GLOBALS['xseo_test_submenu'],2),'Exactly two correctly labeled submenus');
-$t->same(['xenios-seo','xenios-seo-schema'],array_column($GLOBALS['xseo_test_submenu'],4),'Retain both existing page slugs');
-$t->same(['xenios-seo','xenios-seo'],array_column($GLOBALS['xseo_test_submenu'],0),'Both settings pages share the parent');
+$t->same(['Schema Mappings','Redirect Rules','Import / Export','Settings'],array_column($GLOBALS['xseo_test_submenu'],2),'Exact submenu labels and order');
+$t->same(['xenios-seo-schema','xenios-seo-redirects','xenios-seo-transfer','xenios-seo'],array_column($GLOBALS['xseo_test_submenu'],4),'Retain existing canonical page slugs');
+$t->same(array_fill(0,4,'xenios-seo-schema'),array_column($GLOBALS['xseo_test_submenu'],0),'All four submenus share the parent');
 \XeniosSEO\Admin::add_metabox('tour',new WP_Post());
 \XeniosSEO\Admin::add_metabox('private',new WP_Post());
 $t->same(['xseo_meta'],array_column($GLOBALS['xseo_test_boxes'],0),'One native box for public content; no private box');
 $t->same(['__block_editor_compatible_meta_box'=>true],$GLOBALS['xseo_test_boxes'][0][6],'Native unified metabox is Gutenberg compatible');
 $assetCheck=function($hook,$query,$screen=null,$can=true)use($schemaAssets){$_GET=$query;$GLOBALS['schema_screen']=$screen;$GLOBALS['schema_can_manage']=$can;$GLOBALS['schema_assets']=[];$schemaAssets::assets($hook);return $GLOBALS['schema_assets'];};
 $expectedAssets=['media',['xseo-schema-admin',['media-editor']],'xseo-schema-admin'];
-$t->same(['xseo-schema-admin'],$assetCheck('xenios-seo_page_xenios-seo-schema',[]),'Schema list does not load media or mapping JS');
-$t->same(['xseo-schema-admin'],$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'add']),'Schema type selection does not load media');
-$t->same($expectedAssets,$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'add','schema'=>'organization']),'New mapping editor loads native media and script dependency');
-$t->same($expectedAssets,$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'edit']),'Existing mapping editor loads native media');
+$t->same(['xseo-schema-admin'],$assetCheck('toplevel_page_xenios-seo-schema',[]),'Schema list does not load media or mapping JS');
+$t->same(['xseo-schema-admin'],$assetCheck('toplevel_page_xenios-seo-schema',['view'=>'add']),'Schema type selection does not load media');
+$t->same($expectedAssets,$assetCheck('toplevel_page_xenios-seo-schema',['view'=>'add','schema'=>'organization']),'New mapping editor loads native media and script dependency');
+$t->same($expectedAssets,$assetCheck('toplevel_page_xenios-seo-schema',['view'=>'edit']),'Existing mapping editor loads native media');
 $t->same($expectedAssets,$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'tour']),'Post override editor loads native media');
 $t->same($expectedAssets,$assetCheck('term.php',[],(object)['base'=>'term','taxonomy'=>'destination']),'Term override editor loads native media');
 $t->same([],$assetCheck('post.php',[],(object)['base'=>'post','post_type'=>'private']),'Private post screens do not load schema media');
-$t->same([],$assetCheck('xenios-seo_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
+$t->same([],$assetCheck('toplevel_page_xenios-seo-schema',['view'=>'edit'],null,false),'Unauthorized user receives no schema assets');
+$GLOBALS['schema_can_manage']=true;
+$uiAssets=function($hook,$query) {$_GET=$query;$GLOBALS['schema_assets']=[];\XeniosSEO\Admin::enqueue_admin_style($hook);return $GLOBALS['schema_assets'];};
+$t->same(['xseo-admin-ui',['xseo-admin-ui',[]]],$uiAssets('toplevel_page_xenios-seo-schema',[]),'Shared UI assets only on Xenios pages');
+$t->same([],$uiAssets('plugins.php',[]),'Shared UI assets never load on unrelated admin screens');
+$t->same([],$uiAssets('post.php',[]),'Shared admin-page UI does not load on the post editor');
+$t->same('seo',\XeniosSEO\AdminUI::tab(\XeniosSEO\AdminUI::SETTINGS_TABS,'seo'),'Unknown or missing setting tab falls back to SEO');
+$_GET=['tab'=>'crawl'];$t->same('crawl',\XeniosSEO\Admin::settingsTab(),'Crawl tab selected');
+$_GET=['tab'=>['redirects']];$t->same('seo',\XeniosSEO\Admin::settingsTab(),'Array tab rejected');
 $_GET=[];
 // v1.2: exercise the actual registry, configuration, resolution and graph assembly.
 $object = fn($children) => ['mode'=>'object','children'=>$children];

@@ -14,6 +14,25 @@ export WP_URL=http://wordpress
 COMPOSE=(docker compose --ansi never -p "$PROJECT" -f "$ROOT/compose.yaml")
 ATTEMPTED=0
 TEST_STATUS='NOT RUN'
+FAILURES="$TMP_DIR/failures.md"
+
+# Keep a short failure appendix separate from the complete, chronological log.
+record_failure() {
+    local name="$1" status="$2" log="$3"
+    printf '\n### %s (exit code %s)\n\n```text\n' "$name" "$status" >> "$FAILURES"
+    # Capture entire assertion blocks, including multiline Expected/Actual values.
+    # For infrastructure errors, JS exceptions and other failures without a FAIL
+    # marker, preserve the last 60 lines instead of silently omitting the error.
+    if ! awk '
+        /^FAIL:/ { if (printing) print ""; printing=1; found=1 }
+        /^PASS:/ || /^[0-9]+ passed, [0-9]+ failed\.$/ { printing=0 }
+        printing { print }
+        END { exit !found }
+    ' "$log" >> "$FAILURES"; then
+        tail -n 60 "$log" >> "$FAILURES"
+    fi
+    printf '```\n' >> "$FAILURES"
+}
 {
     printf '# Xenios SEO - Test Results\n\n'
     printf '%s\n' "- Started (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')" "- Suites: $MODE" "- Isolated Compose project: $PROJECT" '- Database: new disposable volume; no published ports'
@@ -27,17 +46,28 @@ finish() {
             "${COMPOSE[@]}" logs --no-color --tail=100 bootstrap wordpress db >> "$REPORT" 2>&1 || true
             printf '```\n' >> "$REPORT"
         fi
+        local cleanup_status=0
         if "${COMPOSE[@]}" down --volumes --remove-orphans --timeout 20 > "$TMP_DIR/cleanup.log" 2>&1; then
             cleanup='PASSED'
         else
+            cleanup_status=$?
             cleanup='FAILED'; status=1
             cat "$TMP_DIR/cleanup.log" >> "$REPORT"
+            record_failure 'Cleanup' "$cleanup_status" "$TMP_DIR/cleanup.log"
         fi
     fi
     {
         printf '\n## Final status\n\n- Tests: %s\n- Cleanup: %s\n' "$TEST_STATUS" "$cleanup"
         if (( status == 0 )); then printf '%s\n' '- Result: **PASS**'; else printf '%s\n' '- Result: **FAIL**'; fi
     } >> "$REPORT"
+    if (( status != 0 )); then
+        printf '\n## Failures\n' >> "$REPORT"
+        if [[ -s "$FAILURES" ]]; then
+            cat "$FAILURES" >> "$REPORT"
+        else
+            printf '\nRun stopped before a failure block was captured (exit code %s). See the full log above.\n' "$status" >> "$REPORT"
+        fi
+    fi
     rm -rf -- "$TMP_DIR"
     printf '\nResults: %s\n' "$REPORT"
     exit "$status"
@@ -48,13 +78,18 @@ trap 'exit 143' TERM
 run_logged() {
     local name="$1"; shift
     printf '\n## %s\n\n```text\n' "$name" >> "$REPORT"
-    local status=0
-    "$@" 2>&1 | tee -a "$REPORT" || status=$?
+    local status=0 log="$TMP_DIR/suite.log"
+    : > "$log"
+    "$@" 2>&1 | tee -a "$REPORT" "$log" || status=$?
     printf '```\n' >> "$REPORT"
+    if (( status != 0 )); then
+        record_failure "$name" "$status" "$log"
+    fi
     return "$status"
 }
 if [[ "$MODE" == all ]]; then
     run_logged 'Production package' bash "$ROOT/tests/package.sh"
+    run_logged 'Test report regression' bash "$ROOT/tests/report.sh"
 fi
 run_logged 'Docker availability' docker compose version
 run_logged 'Docker daemon' docker info --format '{{.ServerVersion}}'

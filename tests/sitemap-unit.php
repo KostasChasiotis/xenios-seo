@@ -16,6 +16,12 @@ class WP_Post { function __construct(public int $ID,public string $post_type='po
 class WP_Term { function __construct(public int $term_id,public string $taxonomy='category',public string $name='Term') {} }
 $GLOBALS['terms']=[11=>new WP_Term(11),12=>new WP_Term(12),13=>new WP_Term(13,'destination'),14=>new WP_Term(14,'hidden'),15=>new WP_Term(15)];
 $GLOBALS['posts']=[1=>new WP_Post(1),2=>new WP_Post(2),3=>new WP_Post(3),4=>new WP_Post(4,'page'),5=>new WP_Post(5,'post','draft'),6=>new WP_Post(6,'post','publish','protected'),7=>new WP_Post(7,'secret'),8=>new WP_Post(8)];
+function get_query_var($name){return $GLOBALS['query_vars'][$name]??'';}
+function nocache_headers(){$GLOBALS['nocache']=true;}
+function esc_html__($message,$domain){return $message;}
+class SitemapDie extends RuntimeException {}
+function wp_die($message,$title,$args){throw new SitemapDie($message,(int)$args['response']);}
+function authorRouteStatus($route){$GLOBALS['query_vars']=['sitemap'=>$route];$GLOBALS['nocache']=false;try{Sitemap::blockDisabledAuthors();return 0;}catch(SitemapDie $e){return $e->getCode();}}
 function get_option($key,$default=false){return $GLOBALS['options'][$key]??$default;}
 function add_filter($hook,$callback,$priority=10,$args=1){$GLOBALS['hooks'][$hook]=[$callback,$priority,$args];}
 function add_action($hook,$callback,$priority=10,$args=1){add_filter($hook,$callback,$priority,$args);}
@@ -69,6 +75,13 @@ $t->same(['mode'=>'include','terms'=>[11,12]],Sitemap::settings()['filters']['po
 $t->check(!isset(Sitemap::settings()['filters']['tour']),'Invalid mode ignored');
 Sitemap::init();
 $t->check(isset($GLOBALS['hooks']['wp_sitemaps_posts_query_args'],$GLOBALS['hooks']['wp_sitemaps_taxonomies_query_args'],$GLOBALS['hooks']['posts_where'],$GLOBALS['hooks']['terms_clauses']),'Native query hooks installed for counts and pages');
+$t->same([[Sitemap::class,'blockDisabledAuthors'],0,1],$GLOBALS['hooks']['template_redirect'],'Disabled author route guard registered before core renderer');
+$t->same(404,authorRouteStatus('users'),'Disabled author sitemap explicitly returns 404');
+$t->same(true,$GLOBALS['nocache'],'Disabled author sitemap response is not cached');
+foreach (['','index','posts','taxonomies'] as $route) $t->same(0,authorRouteStatus($route),'Other route left to WordPress: '.$route);
+$oldOptions=$GLOBALS['options'][Sitemap::OPTION];$GLOBALS['options'][Sitemap::OPTION]['authors']=true;
+$t->same(0,authorRouteStatus('users'),'Enabled author sitemap left to WordPress');
+$GLOBALS['options'][Sitemap::OPTION]=$oldOptions;
 $t->same(0,$GLOBALS['wpdb']->reads,'Bootstrap and option checks do not scan canonical candidates');
 $t->same(' WHERE native',Sitemap::postWhere(' WHERE native',new QueryDouble([])),'Ordinary post query unchanged');
 $t->same(['where'=>'native'],Sitemap::termClauses(['where'=>'native'],['category'],[]),'Ordinary taxonomy query unchanged');
@@ -114,6 +127,7 @@ define('RANK_MATH_VERSION','test');
 $GLOBALS['options'][Sitemap::OPTION]=['enabled'=>false,'authors'=>false,'disabled_posts'=>['page']];
 $t->same(true,Sitemap::enabled(true),'Known SEO provider retains native enabled decision');
 $t->same($provider,Sitemap::provider($provider,'users'),'Known SEO provider retains author provider');
+$t->same(0,authorRouteStatus('users'),'Known SEO provider retains author sitemap route');
 $t->same(Sitemap::postTypes(),Sitemap::postTypeFilter(Sitemap::postTypes()),'Conflict leaves post type list untouched');
 $t->same(['native'=>'keep'],Sitemap::postArgs(['native'=>'keep'],'post'),'Conflict leaves native query untouched');
 $t->same(['where'=>'native'],Sitemap::termClauses(['where'=>'native'],['category'],$ta),'Conflict leaves existing term SQL unchanged');

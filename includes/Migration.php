@@ -13,7 +13,6 @@ final class Migration
 
     public static function init(): void
     {
-        add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('wp_ajax_xseo_migrate', [self::class, 'request']);
     }
@@ -23,30 +22,37 @@ final class Migration
     }
     public static function menu(): void
     {
-        self::$hook = add_submenu_page('xenios-seo', 'Xenios SEO — Import / Export', 'Import / Export', 'manage_options', self::PAGE, [self::class, 'page']);
+        self::$hook = add_submenu_page(AdminUI::PARENT, 'Xenios SEO — Import / Export', 'Import / Export', 'manage_options', self::PAGE, [self::class, 'page']);
     }
+    public static function menuHook() {return self::$hook;}
+    public static function tab(): string {return AdminUI::tab(AdminUI::IMPORT_TABS, isset($_GET['updated']) && $_GET['updated']==='imported' ? 'schema' : 'metadata');}
     public static function assets(string $hook): void
     {
-        if ($hook === self::$hook && current_user_can('manage_options')) {
-            wp_enqueue_script('xseo-migration', XSEO_URL . 'assets/migration.js', [], XSEO_VERSION, true);
+        if ($hook === self::$hook && self::tab()==='metadata' && current_user_can('manage_options')) {
+            wp_enqueue_script('xseo-migration', XSEO_URL . 'assets/migration.js', ['xseo-admin-ui'], XSEO_VERSION, true);
         }
     }
     public static function page(): void
     {
         if (! current_user_can('manage_options')) return;
-        echo '<div class="wrap"><h1>Xenios SEO — Import / Export</h1>';
-        if (isset($_GET['updated']) && $_GET['updated'] === 'imported') {
-            printf('<div class="notice notice-success"><p>Schema import: %d added, %d skipped, %d static ID values cleared.</p></div>', self::queryInt('added'), self::queryInt('skipped'), self::queryInt('reset'));
+        $tab=self::tab();
+        echo '<div class="wrap xseo-admin"><h1>Xenios SEO — Import / Export</h1>';
+        AdminUI::tabs(self::PAGE,AdminUI::IMPORT_TABS,$tab);
+        if ($tab==='schema') {
+            if (isset($_GET['updated']) && $_GET['updated']==='imported') AdminUI::summary('Schema import completed', ['Added'=>self::queryInt('added'),'Skipped'=>self::queryInt('skipped'),'Static IDs cleared'=>self::queryInt('reset')]);
+            echo '<section class="xseo-card">';
+            \XeniosSEO\Schema\Admin::renderTransfer();
+            echo '</section></div>';return;
         }
+        if ($tab==='redirects') { RedirectAdmin::renderTransfer();echo '</div>';return; }
+        echo '<section class="xseo-card">';
         if (Compat::conflicting_seo_active()) echo '<div class="notice notice-warning"><p>Another SEO plugin is active. Import can read its stored data, but it continues to own frontend SEO output until deactivated. Review the report before switching.</p></div>';
         echo '<h2>Import SEO metadata</h2><p>Import existing post and taxonomy metadata from this WordPress database, even if the source plugin is inactive. Back up the database first. Existing Xenios values and all source data are preserved.</p>';
-        echo '<p>Only meta titles, meta descriptions, explicit custom canonical URLs and noindex settings are imported. Supported variables resolve to plain text using current content. WordPress slugs and permalinks remain unchanged. Other plugin data is ignored; redirect import will be available in the redirects release.</p>';
+        echo '<p>Only meta titles, meta descriptions, explicit custom canonical URLs and noindex settings are imported. Supported variables resolve to plain text using current content. WordPress slugs and permalinks remain unchanged. Other plugin data is ignored. Import existing Rank Math redirects separately in the Redirects tab.</p>';
         echo '<div id="xseo-migration" data-endpoint="' . esc_url(admin_url('admin-ajax.php')) . '" data-nonce="' . esc_attr(wp_create_nonce('xseo_migrate')) . '">';
         echo '<p><label for="xseo-migration-source">Source plugin</label> <select id="xseo-migration-source"><option value="yoast">Yoast SEO</option><option value="rankmath">Rank Math SEO</option></select></p>';
         echo '<p><button class="button button-secondary" type="button" data-action="scan">Dry run</button> <button class="button button-primary" type="button" data-action="apply" disabled>Import missing fields</button> <button class="button" type="button" data-action="stop" disabled>Stop after current batch</button></p>';
-        echo '<p class="description">Saved inherited noindex defaults are copied as individual flags; global settings themselves are not imported. Dry run makes no Xenios database writes. Import rechecks each field. Keep this page open while processing. Stop and rerun safely; existing values are never overwritten. Counts show content items checked/skipped and individual fields ready, imported, unchanged, conflicting or needing attention.</p><p data-role="status" role="status" aria-live="polite"></p><pre data-role="counts" style="white-space:pre-wrap"></pre><label for="xseo-migration-report">Conflicts and issues with the four imported fields (first 500 entries)</label><textarea id="xseo-migration-report" data-role="report" readonly rows="12" class="large-text code"></textarea><p><button class="button" type="button" data-action="download" disabled>Download report</button></p></div><hr>';
-        \XeniosSEO\Schema\Admin::renderTransfer();
-        echo '</div>';
+        echo '<p class="description">Saved inherited noindex defaults are copied as individual flags; global settings themselves are not imported. Dry run makes no Xenios database writes. Import rechecks each field. Keep this page open while processing. Stop and rerun safely; existing values are never overwritten. Counts show content items checked/skipped and individual fields ready, imported, unchanged, conflicting or needing attention.</p>' . AdminUI::progress() . '<label for="xseo-migration-report">Conflicts and issues with the four imported fields (first 500 entries)</label><textarea id="xseo-migration-report" data-role="report" readonly rows="12" class="large-text code"></textarea><p><button class="button" type="button" data-action="download" disabled>Download report</button></p></div></section></div>';
     }
     private static function queryInt(string $key): int
     {

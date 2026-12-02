@@ -10,6 +10,7 @@
     const status = root.querySelector('[data-role="status"]');
     const counts = root.querySelector('[data-role="counts"]');
     const report = root.querySelector('[data-role="report"]');
+    const feedback=(state,text)=>{status.className='xseo-import-status is-'+state;status.textContent=text;};
     let running = false, stopped = false, approvedSource = null, reportData = null;
     download.addEventListener('click', () => {
         if (!reportData) return;
@@ -19,8 +20,8 @@
         const link = document.createElement('a'); link.href = url; link.download = 'xenios-seo-migration-report.txt'; link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    source.addEventListener('change', () => { approvedSource = null; reportData = null; download.disabled = true; apply.disabled = true; counts.textContent = ''; report.value = ''; status.textContent = 'Run a new dry run.'; });
-    stop.addEventListener('click', () => { stopped = true; stop.disabled = true; status.textContent = 'Stopping after the current batch…'; });
+    source.addEventListener('change', () => { approvedSource = null; reportData = null; download.disabled = true; apply.disabled = true; counts.textContent = ''; report.value = ''; feedback('info','Run a new dry run.'); });
+    stop.addEventListener('click', () => { stopped = true; stop.disabled = true; feedback('running','Stopping after the current batch…'); });
     async function run(mode) {
         if (running || (mode === 'apply' && approvedSource !== source.value)) return;
         if (mode === 'apply' && !window.confirm('Import missing Xenios SEO fields? Existing and source fields will not be overwritten. Previously completed batches cannot be undone here.')) return;
@@ -33,7 +34,7 @@
             for (const kind of ['post', 'term']) {
                 let cursor = 0, done = false;
                 while (!done && !stopped) {
-                    status.textContent = `${mode === 'scan' ? 'Dry run' : 'Import'} — ${kind} #${cursor}…`;
+                    feedback('running',`${mode === 'scan' ? 'Dry run' : 'Import'} — ${kind} #${cursor}…`);
                     const body = new URLSearchParams({action:'xseo_migrate', nonce:root.dataset.nonce, source:selected, mode, kind, cursor:String(cursor)});
                     const response = await fetch(root.dataset.endpoint, {method:'POST', credentials:'same-origin', body, cache:'no-store'});
                     const json = await response.json();
@@ -44,7 +45,7 @@
                     detailTotal += data.details.length;
                     details.push(...data.details.slice(0, Math.max(0, 50000 - details.length)));
                     const labels = {scanned:'Content items checked', skipped:'Content items with nothing to import', ready:'Fields ready to import', imported:'Fields imported', unchanged:'Fields already satisfied', conflict:'Fields in conflict (preserved)', review:'Fields needing attention', denied:'Content items not editable', failed:'Field writes failed'};
-                    counts.textContent = Object.entries(totals).map(([key, value]) => `${labels[key] || key}: ${value}`).join('\n');
+                    if(window.XseoAdminUI)window.XseoAdminUI.counts(counts,totals,labels);else counts.textContent = Object.entries(totals).map(([key, value]) => `${labels[key] || key}: ${value}`).join('\n');
                     report.value = details.slice(0,500).join('\n') + (detailTotal > 500 ? `\n… ${detailTotal - 500} additional entries; download the report for details.` : '');
                     reportData = {selected,mode,totals,details,detailTotal};
                     download.disabled = false;
@@ -52,13 +53,14 @@
                 }
                 if (stopped) break;
             }
-            if (stopped) status.textContent = 'Stopped. Run another dry run to continue. Completed imports remain saved.';
+            if (stopped) feedback('warning','Stopped. Run another dry run to continue. Completed imports remain saved.');
             else {
-                status.textContent = mode === 'scan' ? 'Dry run complete. Review the results before importing.' : 'Import complete. Review conflicts, invalid values and failures before switching SEO plugins.';
+                const warning=Boolean(totals.conflict||totals.review||totals.denied||totals.failed||detailTotal);
+                feedback(warning?'warning':mode==='scan'?'info':'success',mode === 'scan' ? 'Dry run complete. Review the results before importing.' : warning?'Import complete — review conflicts, invalid values and failures.':'Import complete. SEO metadata saved.');
                 if (mode === 'scan') approvedSource = selected;
             }
         } catch (error) {
-            status.textContent = `Migration interrupted: ${error.message} Run another dry run to continue.`;
+            feedback('error',`Migration interrupted: ${error.message} Run another dry run to continue.`);
         } finally {
             running = false; source.disabled = scan.disabled = false; stop.disabled = true; apply.disabled = approvedSource !== source.value;
         }

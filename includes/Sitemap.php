@@ -11,6 +11,7 @@ final class Sitemap
     const QUERY = '_xseo_sitemap_query';
     const MAX_TERMS = 250;
     private static array $canonicalExclusions = [];
+    private static array $redirectExclusions = [];
     private static ?array $settingsCache = null;
     private static $settingsRaw;
 
@@ -91,11 +92,13 @@ final class Sitemap
         add_filter('wp_sitemaps_taxonomies', [self::class, 'taxonomyFilter'], 100);
         add_filter('wp_sitemaps_posts_query_args', [self::class, 'postArgs'], 100, 2);
         add_filter('wp_sitemaps_taxonomies_query_args', [self::class, 'termArgs'], 100, 2);
+        add_filter('wp_sitemaps_users_query_args', [self::class, 'userArgs'], 100);
         add_filter('posts_where', [self::class, 'postWhere'], 100, 2);
         add_filter('terms_clauses', [self::class, 'termClauses'], 100, 3);
         add_filter('wp_sitemaps_posts_entry', [self::class, 'postEntry'], 100, 2);
         add_filter('wp_sitemaps_posts_show_on_front_entry', [self::class, 'homeEntry'], 100);
         add_action('template_redirect', [self::class, 'legacyAlias'], 0);
+        add_action('template_redirect', [self::class, 'blockDisabledAuthors'], 0);
         // Reset request-local results if metadata changes in the same PHP request.
         foreach (['post', 'term'] as $kind) foreach (['added', 'updated', 'deleted'] as $event) {
             add_action($event . '_' . $kind . '_meta', [self::class, 'clearCanonicalCache']);
@@ -107,7 +110,7 @@ final class Sitemap
         add_action('switch_blog', [self::class, 'clearCanonicalCache']);
     }
 
-    public static function clearCanonicalCache(): void { self::$canonicalExclusions = []; }
+    public static function clearCanonicalCache(): void { self::$canonicalExclusions = []; self::$redirectExclusions = []; }
 
     public static function enabled($enabled): bool
     {
@@ -120,6 +123,15 @@ final class Sitemap
     {
         if (! Compat::conflicting_seo_active() && $name === 'users' && ! self::settings()['authors']) return false;
         return $provider;
+    }
+
+    /** Core returns without a status when a provider was removed from its registry. */
+    public static function blockDisabledAuthors(): void
+    {
+        if (get_query_var('sitemap') !== 'users' || Compat::conflicting_seo_active()
+            || self::settings()['authors']) return;
+        nocache_headers();
+        wp_die(esc_html__('This sitemap is disabled.', 'xenios-seo'), '', ['response' => 404]);
     }
 
     public static function postTypeFilter(array $types): array
@@ -141,7 +153,7 @@ final class Sitemap
         $args['has_password'] = false;
         $args['ignore_sticky_posts'] = true;
         $args['suppress_filters'] = false;
-        $args[self::QUERY] = ['canonical' => self::canonicalExclusions('post', $type),
+        $args[self::QUERY] = ['canonical' => self::excludedIds('post', $type),
             'rule' => self::settings()['filters'][$type] ?? null];
         return $args;
     }
@@ -153,7 +165,62 @@ final class Sitemap
         $args['orderby'] = 'term_id';
         $args['order'] = 'ASC';
         $args['hierarchical'] = false;
-        $args[self::QUERY] = ['canonical' => self::canonicalExclusions('term', $type)];
+        $args[self::QUERY] = ['canonical' => self::excludedIds('term', $type)];
+        return $args;
+    }
+
+    private static function excludedIds(string $kind,string $type): ?array
+    {
+        $canonical=self::canonicalExclusions($kind,$type);
+        if ($canonical===null) return null;
+        return array_values(array_unique(array_merge($canonical,self::redirectedIds($kind,$type))));
+    }
+
+    /** Scan only during sitemap provider queries, using keyset batches and indexed rule lookups.
+     * Exact and pattern rules are evaluated against generated permalinks, never HTTP requests.
+     * Automatic aliases are 404-only and cannot disqualify currently published URLs. */
+    private static function redirectedIds(string $kind,string $type): array
+    {
+        if (!class_exists(Redirects::class)) return [];
+        $key=$kind.':'.$type;
+        if (array_key_exists($key,self::$redirectExclusions)) return self::$redirectExclusions[$key];
+        try {
+            if (!Redirects::hasManual()) return self::$redirectExclusions[$key]=[];
+            global $wpdb;$cursor=0;$excluded=[];
+            do {
+                $sql=$kind==='post'?$wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_type=%s AND post_status='publish' AND post_password='' AND ID>%d ORDER BY ID ASC LIMIT 250",$type,$cursor):$wpdb->prepare("SELECT term_id FROM {$wpdb->term_taxonomy} WHERE taxonomy=%s AND term_id>%d ORDER BY term_id ASC LIMIT 250",$type,$cursor);
+                $ids=$wpdb->get_col($sql);
+                if ($wpdb->last_error!==''||!is_array($ids)) throw new \RuntimeException('Sitemap candidate read failed.');
+                $ids=self::ids($ids);if (!$ids) break;
+                if ($kind==='post') _prime_post_caches($ids,true,true);else _prime_term_caches($ids,true);
+                $urls=[];foreach ($ids as $id) $urls[$id]=$kind==='post'?get_permalink($id):get_term_link($id,$type);
+                array_push($excluded,...Redirects::redirectedUrls($urls));$cursor=end($ids);
+            } while (count($ids)===250);
+            return self::$redirectExclusions[$key]=$excluded;
+        } catch (\Throwable $e) {
+            // Redirect routing also fails open on storage failures. Preserve core sitemap availability.
+            return self::$redirectExclusions[$key]=[];
+        }
+    }
+
+    public static function userArgs(array $args): array
+    {
+        if (!class_exists(Redirects::class)||Compat::conflicting_seo_active()) return $args;
+        try {
+            if (!Redirects::hasManual()) return $args;
+            $key='users:'.hash('sha256',serialize($args));
+            if (!array_key_exists($key,self::$redirectExclusions)) {
+                $scan=$args;$scan['fields']='ID';$scan['number']=250;$scan['count_total']=false;$scan['orderby']='ID';$scan['order']='ASC';unset($scan['paged'],$scan['offset']);
+                $excluded=[];$offset=0;
+                do {
+                    $scan['offset']=$offset;$ids=self::ids(get_users($scan));if (!$ids) break;
+                    $urls=[];foreach ($ids as $id) $urls[$id]=get_author_posts_url($id);
+                    array_push($excluded,...Redirects::redirectedUrls($urls));$offset+=count($ids);
+                } while (count($ids)===250);
+                self::$redirectExclusions[$key]=$excluded;
+            }
+            $args['exclude']=array_values(array_unique(array_merge(wp_parse_id_list($args['exclude']??[]),self::$redirectExclusions[$key])));
+        } catch (\Throwable $e) { /* Leave native sitemap usable on failed redirect storage. */ }
         return $args;
     }
 

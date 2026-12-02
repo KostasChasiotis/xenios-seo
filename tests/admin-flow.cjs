@@ -74,3 +74,5 @@ require('./schema-admin-flow.cjs');
 require('./migration-flow.cjs');
 
 require('./sitemap-admin-flow.cjs');
+
+require('./redirect-admin-flow.cjs');

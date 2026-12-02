@@ -302,7 +302,7 @@ async function previewChecks() {
     assert.equal(code.value,'','Late response cannot restore stale output after edits');
     assert.equal(requests.length,3,'No request on further mapping edits');
     click(preview,'Clear selection');assert.equal(sample.value,'');
-    click(preview,'Generate Preview');await tick();assert.equal(requests.length,3,'Unselected text cannot generate a preview');
+    click(preview,'Generate Preview');await tick();assert.equal(requests.filter(r=>r.params.task!=='search').length,2,'Unselected text cannot generate a preview (focus may trigger a search)');
     sample.fire('input','Tour again');await new Promise(resolve=>setTimeout(resolve,300));await tick();
     preview.all().find(n=>n.attributes.role==='option').fire('click');assert.equal(sample.value,'Public tour #11','Pointer selection');
     control(preview,'Sample type').fire('change','term');assert.equal(sample.value,'','Changing sample kind clears selection');
