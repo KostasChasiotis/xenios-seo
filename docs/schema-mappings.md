@@ -51,6 +51,24 @@ add_filter('xseo_schema_public_post_meta', static function (array $keys, WP_Post
 
 No arbitrary functions or PHP expressions are executed from mapping configuration. Registered ACF field values are fetched only for matched mappings and are cached within the current render.
 
+## ACF Google Map object mappings (2.1.0+)
+
+When a schema field represents a `PostalAddress` or `GeoCoordinates` object (including a single address in Organization), use **Map field**, choose **ACF Google Map field** in the Object or List selector, and select the source. Enter the actual registered field name/key for the current post or taxonomy term, the current repeater subfield name, or a registered field name/key in the default ACF options-page storage (`option`). The options-page source is available only in these two object adapters, not as a general option reader. Custom options-page storage IDs are not supported.
+
+Each object is configured separately. For example, the address can read `business_address` while geo reads `meeting_point`. Choose the same field in both objects only when that is intentional. Mapping either object does not add or modify the other. The manual nested-property mode remains available; switching modes deliberately replaces that object's mapping configuration.
+
+| PostalAddress property | Saved ACF component |
+| --- | --- |
+| `streetAddress` | `street_name` (fallback `street_name_short`) followed by `street_number`, if present |
+| `addressLocality` | `city` |
+| `addressRegion` | `state`, falling back to `state_short` |
+| `postalCode` | `post_code` |
+| `addressCountry` | Two-letter `country_short`, falling back to `country` |
+
+`GeoCoordinates` reads `lat` and `lng`, including zero. Both must be valid finite coordinates in their respective latitude/longitude ranges; otherwise the object is omitted. PostalAddress uses only available, valid components, never parses the formatted `address` string or reverse geocodes. Older maps with only formatted address and coordinates can produce geo but require a richer saved map value or manual address mappings for PostalAddress. Missing optional properties are omitted; the parent schema's existing validation still applies (e.g. LocalBusiness requires an address). The adapters read raw stored data; no Google requests, geocoding, database writes or frontend assets. Direct and options sources require registered `google_map` field definitions. Repeater subfields use the existing filtered row data and read only the supported map keys. Preview uses saved ACF values and the unsaved adapter configuration. Import/export transfers source selectors, not location values. Mapping files using this mode require Xenios SEO 2.1.0 or later.
+
+ACF references: [Google Map field](https://www.advancedcustomfields.com/resources/google-map/) and [options-page values](https://www.advancedcustomfields.com/resources/get-values-from-an-options-page/). Use only location details intended to be public.
+
 ## Example: tourism website
 
 These are illustrative field names; use the actual names/keys from your website.
@@ -61,7 +79,7 @@ These are illustrative field names; use the actual names/keys from your website.
 | Tour Product | Post type `tour` | Name → `post_title`; description → SEO description; image → featured image; nested Offer price → actual ACF price field; priceCurrency → `EUR`; seller → reference to Organization |
 | TouristTrip | Post type `tour` | Name → post title; provider → Organization reference; itinerary → nested ItemList with `itemListElement` loop |
 | Tour FAQPage | Post type `tour` | `mainEntity` → repeat over the actual ACF FAQ repeater; Question name → question subfield; nested Answer text → answer subfield |
-| TouristAttraction | Appropriate attraction post type | Name → post title; address → nested PostalAddress; geo → nested GeoCoordinates using ACF coordinate fields or paths |
+| TouristAttraction | Appropriate attraction post type | Name → post title; address → nested PostalAddress; geo → nested GeoCoordinates using ACF coordinate fields or paths; either object can instead use its own ACF Google Map adapter |
 
 ### Product aggregate rating
 

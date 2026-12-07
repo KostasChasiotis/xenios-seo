@@ -2,7 +2,7 @@
 Contributors: Kostas Chasiotis
 Requires at least: 6.0
 Requires PHP: 8.1
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -43,6 +43,10 @@ No. Metadata is calculated only when the relevant page is requested.
 One indexed table for redirects; SEO metadata still uses WordPress post meta, term meta and non-autoloaded options. Uninstall removes global settings and mappings but preserves user-authored post and term SEO metadata and redirect rules.
 
 == Changelog ==
+
+= 2.1.0 =
+* Map complete PostalAddress and GeoCoordinates nodes independently to saved ACF Google Map fields. Supports current content, repeater subfields and default options-page storage. Existing manual mappings remain supported.
+* Extract only available address components; validate coordinate pairs. No Google API requests, schema migration or additional dependencies.
 
 = 2.0.0 =
 * Stable milestone prepared from the verified 1.8.2 baseline: unified SEO editor, configurable structured data, focused metadata migration, opt-in crawl cleanup, native XML sitemaps and indexed redirect rules.

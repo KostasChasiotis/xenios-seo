@@ -64,6 +64,6 @@ final class SchemaField
                 static fn(SchemaField $field): array => $field->toArray(),
                 $this->children
             ),
-        ];
+        ] + (AcfGoogleMap::supports($this) ? ['objectAdapters' => [AcfGoogleMap::MODE => __('ACF Google Map field', 'xenios-seo')]] : []);
     }
 }

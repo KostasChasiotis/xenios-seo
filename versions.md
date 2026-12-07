@@ -1,5 +1,15 @@
 # Xenios SEO versions
 
+## 2.1.0 — ACF Google Map object adapters
+
+- Test-only correction: compare persisted adapter mappings against the validated canonical record, independently verify both source selectors and fixture restoration, and regress differently ordered raw input. The original strict assertion compared different associative-key ordering despite identical values. Runtime/version unchanged. Local 1429 PHP checks, syntax, five report regressions and packaging passed; corrected WordPress integration rerun pending.
+
+- Add independent complete-object mapping modes for `PostalAddress` and `GeoCoordinates`, including a single address in Organization. Each source is explicitly selected; no sibling inference, automatic relationship or changes to existing manual mappings.
+- Adapt saved ACF map components in the existing mapping engine, with current post/term fields, filtered repeater row subfields and default options-page storage. Direct/options fields must be registered Google Map fields; options access is restricted to this mode. Missing components and invalid coordinates are omitted. No formatted-address parsing or Google calls.
+- Preserve independent selectors in central and local configurations, stateless preview and transfer. Imported mappings stay disabled by default; mapping exports with the new mode require 2.1.0+. No database migration or frontend assets.
+
+Verification: local 1428 PHP checks (207 metadata, 766 schema, 134 migration, 95 sitemap, 226 redirects), Node suites, five report regressions, syntax and package checks. Real WordPress integration and real ACF field verification pending. Based on the 2.0.0 release candidate including its test-only correction; final 2.0.0 full-suite pass/publication not explicitly confirmed.
+
 ## 2.0.0 — stable milestone (release preparation)
 
 - Release candidate test correction: separate the original sitemap option from legacy admin HTTP response fixtures, verify restoration and compare each stored option independently around the upgrade with non-default sitemap settings. No runtime changes or version bump. User-reported integration failure is diagnosed; full rerun pending.

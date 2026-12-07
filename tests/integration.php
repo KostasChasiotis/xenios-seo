@@ -567,6 +567,19 @@ $schema_home = $schema_mapping('home-http1','web_site',['name'=>$schema_source('
 $schema_central = $schema_config::mappings([$schema_org,$schema_product,$schema_trip,$schema_trip2,$schema_term,$schema_index,$schema_home]);
 $schema_repo::save($schema_central);
 $t->same($schema_central, $schema_repo::all(), 'Schema mapping option round-trips through WordPress');
+$map_adapter_source = static fn($type,$field) => ['mode'=>'acf_google_map','source'=>['type'=>$type,'field'=>$field]];
+$schema_map_adapter = $schema_mapping('map-http01','tourist_attraction',['name'=>$schema_static('Map adapter fixture'),'address'=>$map_adapter_source('acf_field','xseo_missing_map_address'),'geo'=>$map_adapter_source('acf_field','xseo_missing_map_geo')],'post_type','post');
+$schema_map_config = $schema_config::mappings([$schema_map_adapter]);
+$schema_repo::save($schema_central + $schema_map_config);
+// Config::mappings() normalizes record key order; compare the saved record to
+// the validated input, not the differently ordered raw fixture.
+$stored_map = $schema_repo::all()['map-http01'] ?? null;
+$t->same($schema_map_config['map-http01'], $stored_map, 'Independent object adapter fields persist through WordPress options');
+$t->same($schema_map_adapter['fields']['address'], $stored_map['fields']['address'] ?? null, 'Stored address adapter preserves the selected ACF source');
+$t->same($schema_map_adapter['fields']['geo'], $stored_map['fields']['geo'] ?? null, 'Stored geo adapter preserves its independent ACF source');
+$schema_repo::save($schema_central);
+$t->same($schema_central, $schema_repo::all(), 'Map adapter fixture restoration preserves original central mappings');
+
 $t->check(! array_key_exists($schema_repo::OPTION, wp_load_alloptions()), 'Schema mapping option is non-autoloaded');
 $rejected_save = $schema_central;
 $rejected_save['org-http1']['name'] = 'Rejected by storage filter';
@@ -734,6 +747,10 @@ $t->same(12,count($schema_offer_fields['availability']['choices']??[]),'Editor e
 $t->same('EUR',$schema_offer_fields['priceCurrency']['choices']['EUR']??null,'Nested currency dropdown choices are available in WordPress editor state');
 $t->same('image_list',$schema_product_fields['image']['type']??null,'Editor exposes native image-list field type');
 $t->same('aggregate_rating',$schema_product_fields['aggregateRating']['schema']??null,'Product editor exposes typed AggregateRating');
+$schema_map_fields=array_column($schema_edit_state['schemas']['tourist_attraction']['fields']??[],null,'key');
+$t->check(isset($schema_map_fields['address']['objectAdapters']['acf_google_map'],$schema_map_fields['geo']['objectAdapters']['acf_google_map']),'WordPress editor exposes both independent map adapter modes');
+$t->check(!isset($schema_product_fields['offers']['objectAdapters']),'Unrelated objects do not offer Google Map adapter');
+
 $t->same(['ratingValue','ratingCount','reviewCount','bestRating','worstRating'],array_column($schema_product_fields['aggregateRating']['children']??[],'key'),'Product editor exposes five AggregateRating fields');
 $t->check(str_contains($schema_edit_html,wp_create_nonce('xseo_schema_settings_edit_product-http')),'Edit form nonce is bound to mapping and operation');
 $_GET=['view'=>'add'];ob_start();$schema_admin::settings();$schema_add_html=ob_get_clean();
@@ -830,6 +847,14 @@ $t->same('Unsaved product name',$preview_changed_nodes[$schema_product_id]['name
 $t->check(!isset($preview_changed_nodes[$schema_product_id]['offers']['availability']),'Invalid optional property omitted in preview');
 $t->check(str_contains(wp_json_encode($preview_changed['body']['data']['status']??[]),'offers.availability'),'Preview explains omitted nested mapping');
 $t->same('Structured fixture',schema_http_nodes($schema_fixture_url)[$schema_product_id]['name']??null,'Unsaved preview does not change public graph');
+$map_preview=xseo_preview_request($transfer_session,array_merge($preview_fields,['operation'=>'add','mapping'=>'map-http01','payload'=>wp_json_encode([$schema_map_adapter])]));
+$t->same(200,$map_preview['code'],'Unsaved map adapter configuration accepted by authenticated preview');
+$map_preview_nodes=array_column($map_preview['body']['data']['graph']['@graph']??[],null,'@id');
+$map_preview_node=$map_preview_nodes[$schema_fixture_url.'#xseo-map-http01']??[];
+$t->same('Map adapter fixture',$map_preview_node['name']??null,'Map adapter preview renders other valid fields without ACF values');
+$t->check(!isset($map_preview_node['address']) && !isset($map_preview_node['geo']),'Missing ACF fields do not fabricate address or geo nodes');
+$t->check(!isset(schema_http_nodes($schema_fixture_url)[$schema_fixture_url.'#xseo-map-http01']),'Unsaved adapter preview never changes public graph');
+
 $preview_search=xseo_preview_request($transfer_session,['task'=>'search','kind'=>'post','type'=>'post','query'=>(string)$schema_fixture_id]);
 $t->same([$schema_fixture_id],array_column($preview_search['body']['data']['samples']??[],'id'),'AJAX sample search supports exact public content ID');
 $preview_search=xseo_preview_request($transfer_session,['task'=>'search','kind'=>'post','type'=>'post','query'=>(string)$protected]);

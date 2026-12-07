@@ -3,7 +3,7 @@
 /**
  * Plugin Name: Xenios SEO
  * Description: Lightweight SEO controls: meta title, description, social previews, canonical URLs, noindex, XML sitemaps, redirects and configurable structured data. No crawling, no scoring.
- * Version: 2.0.0
+ * Version: 2.1.0
  * Requires at least: 6.0
  * Requires PHP: 8.1
  * Author: Kostas Chasiotis
@@ -21,7 +21,7 @@ if (version_compare(PHP_VERSION, '8.1', '<')) {
 }
 
 // Constants
-define('XSEO_VERSION', '2.0.0');
+define('XSEO_VERSION', '2.1.0');
 define('XSEO_FILE', __FILE__);
 define('XSEO_DIR', plugin_dir_path(__FILE__));
 define('XSEO_URL', plugin_dir_url(__FILE__));

@@ -57,3 +57,9 @@ The Node smoke test is not an actual browser or React/WordPress runtime. Use `ma
 - Confirm the production ZIP can be uploaded and activated in a clean WordPress site; verify behavior with the site's theme and any installed SEO plugin.
 
 Compatibility baseline: pinned WordPress 6.8.3 / PHP 8.3 / MariaDB 10.11, with configurable WordPress image. Additional WordPress/PHP combinations, real third-party plugins and actual browser UI are not automatically covered.
+
+## v2.1.0 Google Map object adapters
+
+The schema unit and editor smoke tests cover independently selected address/geo fields, post/term and default options contexts, registered field type checks, filtered repeater rows, optional and malformed components, zero and out-of-range coordinates, single-address list mode, transfer, local overrides and stateless preview. WordPress integration assertions cover configuration persistence, blueprint capability data and an unsaved preview with unavailable ACF fields. The Docker suite does not install ACF Pro; verify actual Google Map field values (including repeater and options-page cases) on staging. No Google API credentials are required by the adapter or test fixtures.
+
+Adapter persistence assertions compare against `Config::mappings()` output (canonical record key order), separately check the raw address and geo selectors, and verify fixture restoration. Strict comparison remains enabled; a unit regression covers differently ordered input records.

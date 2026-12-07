@@ -37,7 +37,12 @@ final class MappingResolver
             $mode = $config['mode'] ?? '';
             $type = $field->type->value;
             if ($type === 'object_list' && $field->allowSingle && in_array($mode, ['object', 'reference'], true)) { $type = 'object'; }
-            if ($mode === 'reference' && $type === 'object') {
+            if ($mode === AcfGoogleMap::MODE) {
+                if (! AcfGoogleMap::supports($field)) { continue; }
+                $raw = $this->sources->googleMap($config['source'] ?? [], $context, $loop);
+                $this->account($raw);
+                $value = AcfGoogleMap::adapt($field->schema, $raw, $this->normalizer);
+            } elseif ($mode === 'reference' && $type === 'object') {
                 $value = $reference($config['reference'] ?? '', $field->schema);
             } elseif ($mode === 'object' && $type === 'object') {
                 $nested = $field->children === [] ? SchemaRegistry::get($config['schema'] ?? '') : null;

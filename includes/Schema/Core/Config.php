@@ -82,6 +82,16 @@ final class Config
             $field = $known[$key];
             $type = $field->type->value;
             $mode = $config['mode'] ?? 'value';
+            if ($mode === AcfGoogleMap::MODE) {
+                $source = $config['source'] ?? null;
+                if (! AcfGoogleMap::supports($field) || ! is_array($source) || ! in_array($source['type'] ?? '', AcfGoogleMap::SOURCES, true)) {
+                    throw new InvalidArgumentException('Invalid ACF Google Map object mapping.');
+                }
+                // No arbitrary array paths, options, transformers or manual children in this mode.
+                if (! empty($source['path'])) { throw new InvalidArgumentException('Choose an entire ACF Google Map field.'); }
+                $output[$key] = ['mode' => AcfGoogleMap::MODE, 'source' => ['type' => $source['type'], 'field' => self::text($source['field'] ?? '')]];
+                continue;
+            }
             if ($type === 'object_list' && $field->allowSingle && in_array($mode, ['object', 'reference'], true)) { $type = 'object'; }
             if ($mode === 'reference' && $type === 'object') {
                 $output[$key] = ['mode' => 'reference', 'reference' => ($config['reference'] ?? '') === '' ? '' : self::id($config['reference'])];

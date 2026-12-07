@@ -254,6 +254,39 @@ assert(localDates.all().filter(n=>n.textContent==='Clear value'&&n.tag==='button
 console.log('PASS: Native date/time pickers, legacy value preservation, date-only and explicit offsets, clearing, nested and local fields, and unchanged dynamic sources.');
 
 // Preview requests are explicitly initiated and never submit the mapping form.
+// Typed object adapters keep their source choices independent of one another.
+const mapMode={acf_google_map:'ACF Google Map field'};
+const addressField={...field('address','object',[field('streetAddress'),field('addressLocality')]),schema:'postal_address',objectAdapters:mapMode};
+const geoField={...field('geo','object',[field('latitude','number'),field('longitude','number')]),schema:'geo_coordinates',objectAdapters:mapMode};
+const mapSchemas={...schemas,tourist_attraction:{label:'TouristAttraction',fields:[addressField,geoField]},organization:{label:'Organization',fields:[{...addressField,type:'object_list',allowSingle:true,loopable:true}]}};
+const mapMapping={...trip,schema:'tourist_attraction',fields:{}};
+const maps=mount({mode:'single',mappings:{[mapMapping.id]:mapMapping},central:{},local:{},schemas:mapSchemas});
+click(maps,'Map field');control(maps,'Object').fire('change','acf_google_map');control(maps,'Field').fire('input','office_address');
+click(maps,'Map field');control(maps,'Object',1).fire('change','acf_google_map');control(maps,'Field',1).fire('input','meeting_point');
+const mapPayload=()=>maps.json()[mapMapping.id].fields;
+assert.deepEqual(mapPayload(),{address:{mode:'acf_google_map',source:{type:'acf_field',field:'office_address'}},geo:{mode:'acf_google_map',source:{type:'acf_field',field:'meeting_point'}}});
+assert.equal(propertyRows(maps)[0].children[1].textContent,'ACF Google Map');
+assert.match(propertyRows(maps)[1].children[2].textContent,/meeting_point/);
+assert.equal(maps.all().filter(n=>n.tag==='button'&&n.textContent==='Map field').length,0,'Object adapter replaces child field controls');
+control(maps,'Source',1).fire('change','acf_sub_field');control(maps,'Field',1).fire('input','pickup_coordinates');
+assert.equal(mapPayload().address.source.field,'office_address');assert.equal(mapPayload().geo.source.type,'acf_sub_field');
+control(maps,'Source').fire('change','acf_option_field');control(maps,'Field').fire('input','business_location');
+assert.deepEqual(mapPayload().geo,{mode:'acf_google_map',source:{type:'acf_sub_field',field:'pickup_coordinates'}});
+const savedMap={...mapMapping,fields:mapPayload()};
+const reopenedMaps=mount({mode:'single',mappings:{[savedMap.id]:savedMap},central:{},local:{},schemas:mapSchemas});
+assert.deepEqual(reopenedMaps.json()[savedMap.id],savedMap,'Reloading adapter mappings preserves their payload');
+control(reopenedMaps,'Object').fire('change','object');
+assert.deepEqual(reopenedMaps.json()[savedMap.id].fields.address,{mode:'object',children:{}});
+assert.deepEqual(reopenedMaps.json()[savedMap.id].fields.geo,savedMap.fields.geo,'Switching address to manual mode leaves geo alone');
+const listMap=mount({mode:'single',mappings:{[org.id]:org},central:{},local:{},schemas:mapSchemas});
+click(listMap,'Map field');control(listMap,'Object').fire('change','items');
+control(listMap,'List').fire('change','acf_google_map');control(listMap,'Field').fire('input','location');
+assert.deepEqual(listMap.json()[org.id].fields.address,{mode:'acf_google_map',source:{type:'acf_field',field:'location'}},'Organization list can map one complete address');
+const localMaps=mount({mode:'local',mappings:{[savedMap.id]:savedMap},central:{[savedMap.id]:savedMap},local:{},schemas:mapSchemas});
+control(localMaps,'For this content').fire('change','replace');control(localMaps,'Field',1).fire('input','local_pickup');
+assert.equal(localMaps.json()[savedMap.id].mapping.fields.geo.source.field,'local_pickup');
+assert.deepEqual(localMaps.json()[savedMap.id].mapping.fields.address,savedMap.fields.address);
+console.log('PASS: Independent address and geo object adapters, source switching, single-address list mode, saved payload and local overrides.');
 async function previewChecks() {
     const requests=[];const copied=[];
     const graph={'@context':'https://schema.org','@graph':[

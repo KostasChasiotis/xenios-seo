@@ -38,6 +38,21 @@ final class SourceResolver
         }
         return $value;
     }
+    /** Adapter-only sources; default ACF options storage is not a general option reader. */
+    public function googleMap(array $source, array $context, array $loop = []): mixed {
+        $field = $source['field'] ?? '';
+        if (! is_string($field) || $field === '' || ! empty($source['path'])) { return null; }
+        $post = $context['post'] ?? null;
+        $term = $context['term'] ?? null;
+        $object = $post instanceof \WP_Post ? (int) $post->ID : ($term instanceof \WP_Term ? 'term_' . $term->term_id : null);
+        return match ($source['type'] ?? '') {
+            'acf_field' => $this->acf($field, $object, 'google_map'),
+            'acf_option_field' => $this->acf($field, 'option', 'google_map'),
+            // Reuse the current row already filtered by the existing ACF traversal.
+            'acf_sub_field' => $loop['row'][$field] ?? null,
+            default => null,
+        };
+    }
     private function postField(string $field, \WP_Post $post): mixed {
         if (! in_array($field, Config::POST_FIELDS, true)) { return null; }
         return match ($field) {
@@ -78,13 +93,13 @@ final class SourceResolver
         if ($id && wp_get_attachment_image_url($id, 'full')) { return $id; }
         return (int) get_option(Meta::OPTION_THUMBNAIL, 0);
     }
-    private function acf(string $selector, mixed $object): mixed {
+    private function acf(string $selector, mixed $object, ?string $requiredType = null): mixed {
         if (! $object || $selector === '' || ! function_exists('get_field_object') || ! function_exists('get_field')) { return null; }
-        $key = $object . ':' . $selector;
+        $key = 'acf:' . serialize([$object, $selector, $requiredType]);
         if (array_key_exists($key, $this->cache)) { return $this->cache[$key]; }
         // A registered ACF field, never arbitrary options/meta. Raw mode avoids WYSIWYG filters and shortcode execution.
         $field = get_field_object($selector, $object, false, false);
-        if (! is_array($field) || empty($field['key']) || empty($field['type']) || ! str_starts_with($field['key'], 'field_') || $field['type'] === 'password') { return $this->cache[$key] = null; }
+        if (! is_array($field) || empty($field['key']) || empty($field['type']) || ! str_starts_with($field['key'], 'field_') || $field['type'] === 'password' || ($requiredType !== null && $field['type'] !== $requiredType)) { return $this->cache[$key] = null; }
         $value = get_field($field['key'], $object, false);
         return $this->cache[$key] = $this->acfValue($field, $value, 0);
     }

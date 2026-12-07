@@ -18,7 +18,7 @@
     if (!(value in options) && value) { const opt = el('option', value + ' (unavailable)'); opt.value = value; node.append(opt); }
     node.value = value; node.addEventListener('change', () => fn(node.value)); return node;
   }
-  const sourceLabels = {static:'Static value', post_field:'Post field', post_meta:'Post meta', acf_field:'ACF field', acf_repeater:'ACF repeater', acf_sub_field:'ACF repeater subfield', taxonomy:'Taxonomy', author_field:'Author field', site_option:'Site option', term_field:'Term field', seo:'SEO metadata', loop_index:'List position'};
+  const sourceLabels = {static:'Static value', post_field:'Post field', post_meta:'Post meta', acf_field:'ACF field', acf_option_field:'ACF options page field', acf_repeater:'ACF repeater', acf_sub_field:'ACF repeater subfield', taxonomy:'Taxonomy', author_field:'Author field', site_option:'Site option', term_field:'Term field', seo:'SEO metadata', loop_index:'List position'};
   const fieldLabels = {ID:'ID',post_title:'Post title',post_content:'Post content',post_excerpt:'Post excerpt',post_name:'Post slug',post_date:'Published date',post_modified:'Modified date',permalink:'Permalink',featured_image:'Featured image',blogname:'Site name',blogdescription:'Site tagline',home:'Homepage URL',siteurl:'WordPress URL',site_icon:'Site icon',custom_logo:'Site logo',display_name:'Display name',user_url:'Website URL',url:'URL',name:'Name',description:'Description',slug:'Slug',title:'Title',image:'Image'};
   const humanize = key => String(key || '').replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
   const choices = arr => Object.fromEntries(arr.map(key => [key, sourceLabels[key] || fieldLabels[key] || humanize(key)]));
@@ -224,6 +224,25 @@
       }
       return wrap;
     }
+    function googleMapEditor(source, field, change) {
+      const wrap = el('div', undefined, 'xseo-schema-sources');
+      const available = ['acf_field','acf_sub_field','acf_option_field'];
+      wrap.append(labelled('Source', select(choices(available), source.type, type => change({type,field:''}, true))));
+      wrap.append(labelled('Field', input(source.field, value => {source.field=value;change(source);}, source.type === 'acf_sub_field' ? 'ACF Google Map subfield name' : 'ACF Google Map field name or key')));
+      if (source.type === 'acf_sub_field') wrap.append(el('p','Uses the selected field in the current repeater row.','description'));
+      if (source.type === 'acf_option_field') wrap.append(el('p','Uses the default ACF options page storage.','description'));
+      wrap.append(el('p', field.schema === 'geo_coordinates'
+        ? 'Reads latitude and longitude from this field. Address mappings are independent.'
+        : 'Reads the available street, city, region, postal code and country. Coordinate mappings are independent.', 'description'));
+      return wrap;
+    }
+    function objectConfig(mode, field) {
+      if (mode === 'acf_google_map') return {mode,source:{type:'acf_field',field:''}};
+      if (mode === 'object') return {mode,children:{},...(!field.children.length?{schema:'tourist_attraction' in schemas ? 'tourist_attraction' : Object.keys(schemaOptions)[0]}:{})};
+      if (mode === 'foreach') return {mode,source:{type:'acf_repeater',field:''},children:{}};
+      if (mode === 'items') return {mode,items:[]};
+      return {mode,reference:''};
+    }
     function initial(field) {
       if (field.type==='object') return field.children.length ? {mode:'object',children:{}} : {mode:'object',schema:'tourist_attraction' in schemas ? 'tourist_attraction' : Object.keys(schemas)[0],children:{}};
       if (field.type==='object_list' && field.allowSingle) return {mode:'object',children:{}};
@@ -242,6 +261,7 @@
     }
     function fieldSummary(field, existing, current) {
       if (!existing) return ['Not mapped', '—'];
+      if (existing.mode === 'acf_google_map') { const [source,value] = sourceSummary(existing.source); return ['ACF Google Map', value + ' · ' + source]; }
       if (existing.mode === 'reference') return ['Mapping reference', referenceChoices(field,current)[existing.reference] || existing.reference || 'Not set'];
       if (existing.mode === 'object') return ['Nested object', (schemaOptions[existing.schema] || schemaType(field.schema) || schemaType(existing.schema) || 'Object') + ' · ' + countLabel(Object.keys(existing.children || {}).length, 'mapped field')];
       if (existing.mode === 'items') return ['Manual list', countLabel(existing.items.length, 'item')];
@@ -311,17 +331,18 @@
           if(field.description) info.append(el('p',field.description,'description'));
           panel.append(info);
           const change = (next, redraw=false) => {config[field.key].source=next; if(redraw) refresh(); else save();};
-          if (field.type === 'object' || (field.allowSingle && ['object','reference'].includes(existing.mode))) {
+          if (field.type === 'object' || (field.allowSingle && ['object','reference','acf_google_map'].includes(existing.mode))) {
             const nestedType=schemaType(field.schema);
-            panel.append(labelled('Object', select({object:'Nested schema object'+(nestedType?' ('+nestedType+')':''),reference:'Reference another mapping',...(field.allowSingle ? {foreach:'Generate from repeater / list',items:'Manual items'} : {})}, existing.mode, mode => {config[field.key]=mode==='object'?{mode,children:{},...(!field.children.length?{schema:'tourist_attraction' in schemas ? 'tourist_attraction' : Object.keys(schemaOptions)[0]}:{})}:mode==='foreach'?{mode,source:{type:'acf_repeater',field:''},children:{}}:mode==='items'?{mode,items:[]}:{mode,reference:''};refresh();})));
+            panel.append(labelled('Object', select({object:'Nested schema object'+(nestedType?' ('+nestedType+')':''),reference:'Reference another mapping',...(field.objectAdapters||{}),...(field.allowSingle ? {foreach:'Generate from repeater / list',items:'Manual items'} : {})}, existing.mode, mode => {config[field.key]=objectConfig(mode,field);refresh();})));
             if (existing.mode==='reference') panel.append(labelled('Mapping',select(referenceChoices(field,current),existing.reference||'',v=>{existing.reference=v;save();})));
+            else if (existing.mode==='acf_google_map') panel.append(googleMapEditor(existing.source,field,change));
             else {
               if (!field.children.length) panel.append(labelled('Nested schema',select(schemaOptions,existing.schema,v=>{existing.schema=v;existing.children={};refresh();})));
               const children=field.children.length?field.children:(schemas[existing.schema]?.fields||[]);
               panel.append(el('h4',(nestedType||schemaOptions[existing.schema]||'Nested object')+' properties','xseo-schema-subheading'),tree(children,existing.children,current,depth+1));
             }
           } else if (field.type === 'object_list') {
-            panel.append(labelled('List',select({foreach:'Generate from repeater / list',items:'Manual items',...(field.allowSingle?{object:'Single nested object',reference:'Reference another mapping'}:{})},existing.mode,mode=>{config[field.key]=mode==='foreach'?{mode,source:{type:'acf_repeater',field:''},children:{}}:mode==='object'?{mode,children:{}}:mode==='reference'?{mode,reference:''}:{mode,items:[]};refresh();})));
+            panel.append(labelled('List',select({foreach:'Generate from repeater / list',items:'Manual items',...(field.allowSingle?{object:'Single nested object',reference:'Reference another mapping',...(field.objectAdapters||{})}:{})},existing.mode,mode=>{config[field.key]=objectConfig(mode,field);refresh();})));
             if(existing.mode==='foreach') {
               panel.append(sourceEditor(existing.source,field,change,true));
               const extra=advanced(existing.source,existing,change,view,false);if(extra)panel.append(extra);

@@ -17,7 +17,8 @@ final class SchemaManager
     }
     private static function siteWide(array $fields): bool {
         foreach ($fields as $field) {
-            if (isset($field['source']) && ! in_array($field['source']['type'], ['static', 'site_option'], true)) { return false; }
+            if (isset($field['source']) && ! in_array($field['source']['type'], ['static', 'site_option'], true)
+                && !(($field['mode'] ?? '') === AcfGoogleMap::MODE && $field['source']['type'] === 'acf_option_field')) { return false; }
             if (($field['mode'] ?? '') === 'reference') { return false; }
             if (isset($field['children']) && ! self::siteWide($field['children'])) { return false; }
             foreach ($field['items'] ?? [] as $item) { if (! self::siteWide($item)) { return false; } }

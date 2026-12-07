@@ -42,7 +42,7 @@ function get_permalink($post) { return 'https://example.test/tour-' . ($post ins
 function get_the_title($post) { return 'Related tour '.$post->ID; }
 function home_url($path='') { return 'https://example.test/'; }
 function get_field_object($selector,$object,$format,$load) { return $GLOBALS['acf'][$selector]??null; }
-function get_field($key,$object,$format) { if ($format!==false) { throw new RuntimeException('formatted ACF must not be requested'); } $GLOBALS['field_reads'][]=$key; return $GLOBALS['acf_values'][$key]??null; }
+function get_field($key,$object,$format) { if ($format!==false) { throw new RuntimeException('formatted ACF must not be requested'); } $GLOBALS['field_reads'][]=$key; $GLOBALS['acf_read_objects'][]=[$key,$object]; return $GLOBALS['acf_by_object'][$object][$key]??$GLOBALS['acf_values'][$key]??null; }
 function get_post_thumbnail_id($id) { return 10; }
 function wp_get_attachment_image_url($id,$size) { return $id===10?'https://example.test/image.jpg':false; }
 function get_term_link($term) { return 'https://example.test/destination/meteora/'; }
@@ -817,4 +817,108 @@ foreach ([new WP_Post(),new WP_Term()] as $obj) {
     MappingRepository::saveLocal($obj,[]);
     $t->same([],MappingRepository::local($obj),'Local clearing preserves sparse storage');
 }
+// ACF Google Map adapters resolve independent nested nodes through the existing engine.
+$mapSource = static fn($type, $field) => ['mode'=>'acf_google_map','source'=>['type'=>$type,'field'=>$field]];
+$addressMap = ['street_name'=>'<b>Patriarchou Dimitriou</b>', 'street_number'=>'2', 'city'=>'Kalambaka', 'state'=>'Thessaly', 'post_code'=>'04220', 'country_short'=>'gr', 'country'=>'Greece', 'lat'=>39.7, 'lng'=>21.6, 'address'=>'Formatted address', 'name'=>'Not the street', '@id'=>'untrusted'];
+$geoMap = ['lat'=>'40.1234','lng'=>0,'city'=>'Another city'];
+$GLOBALS['acf']['address_map'] = ['key'=>'field_address_map','type'=>'google_map'];
+$GLOBALS['acf']['geo_map'] = ['key'=>'field_geo_map','type'=>'google_map'];
+$GLOBALS['acf']['not_map'] = ['key'=>'field_not_map','type'=>'text'];
+$GLOBALS['acf_values']['field_address_map']=$addressMap;
+$GLOBALS['acf_values']['field_geo_map']=$geoMap;
+$GLOBALS['acf_values']['field_not_map']=$addressMap;
+$locationMapping=$mapping('map-00001','tourist_attraction',['name'=>$static('A place'),'address'=>$mapSource('acf_field','address_map'),'geo'=>$mapSource('acf_field','geo_map')],'post_type','tour');
+$locationConfig=Config::mappings([$locationMapping]);
+$t->same($locationMapping,$locationConfig['map-00001'],'Map adapter sources round trip independently');
+// The real WordPress integration fixture supplies the same keys in a different
+// order. Validation must yield the identical canonical record and sources.
+$reorderedLocation = ['id'=>$locationMapping['id'], 'schema'=>$locationMapping['schema'], 'name'=>$locationMapping['name'], 'fields'=>$locationMapping['fields'], 'scope'=>$locationMapping['scope'], 'target'=>$locationMapping['target'], 'enabled'=>$locationMapping['enabled']];
+$t->same($locationConfig, Config::mappings([$reorderedLocation]), 'Unordered map adapter input normalizes to the same mapping configuration');
+$locationNode=SchemaManager::graph($locationConfig,$context)[0];
+$expectedAddress=['@type'=>'PostalAddress','streetAddress'=>'Patriarchou Dimitriou 2','addressLocality'=>'Kalambaka','addressRegion'=>'Thessaly','postalCode'=>'04220','addressCountry'=>'GR'];
+$t->same($expectedAddress,$locationNode['address']??null,'PostalAddress extracts only declared components and preserves postal code zeros');
+$t->same(['@type'=>'GeoCoordinates','latitude'=>40.1234,'longitude'=>0.0],$locationNode['geo']??null,'Coordinates independently use a different ACF field and preserve zero');
+$addressOnly=$locationMapping;unset($addressOnly['fields']['geo']);
+$geoOnly=$locationMapping;unset($geoOnly['fields']['address']);
+$t->check(!isset(SchemaManager::graph(Config::mappings([$addressOnly]),$context)[0]['geo']),'Address adapter never creates geo automatically');
+$t->check(!isset(SchemaManager::graph(Config::mappings([$geoOnly]),$context)[0]['address']),'Geo adapter never creates address automatically');
+$shared=$locationMapping;$shared['fields']['geo']=$mapSource('acf_field','address_map');
+$GLOBALS['field_reads']=[];$sharedNode=SchemaManager::graph(Config::mappings([$shared]),$context)[0];
+$t->same(['field_address_map'],$GLOBALS['field_reads'],'Two explicitly selected identical map sources share a request-local read');
+$t->same(39.7,$sharedNode['geo']['latitude']??null,'Selecting the same field explicitly also works');
+$business=$locationMapping;$business['schema']='local_business';
+$t->same($expectedAddress,SchemaManager::graph(Config::mappings([$business]),$context)[0]['address']??null,'LocalBusiness accepts automatically mapped required address');
+$mapOrg=$mapping('map-org01','organization',['name'=>$static('Mapped organization'),'address'=>$mapSource('acf_option_field','address_map')]);
+$GLOBALS['acf_by_object']['option']['field_address_map']=['street_name'=>'Office Street','city'=>'Office City','country'=>'Greece'];
+$GLOBALS['acf_read_objects']=[];
+$orgMapNode=SchemaManager::graph(Config::mappings([$mapOrg]),$context)[0];
+$t->same(['@type'=>'PostalAddress','streetAddress'=>'Office Street','addressLocality'=>'Office City','addressCountry'=>'Greece'],$orgMapNode['address']??null,'Organization allowSingle address uses explicit ACF options source');
+$t->same([['field_address_map','option']],$GLOBALS['acf_read_objects'],'Options map reads default ACF options storage only');
+$t->same('https://example.test/#xseo-map-org01',$orgMapNode['@id'],'Global options map preserves site-wide schema identity');
+$termMap=$locationMapping;$termMap['scope']='taxonomy';$termMap['target']='destination';
+$GLOBALS['acf_by_object']['term_7']['field_address_map']=['city'=>'Term city','country_short'=>'GR'];
+$mapTermContext=array_replace($context,['kind'=>'term','post'=>null,'term'=>new WP_Term()]);
+$GLOBALS['acf_read_objects']=[];$termNode=SchemaManager::graph(Config::mappings([$termMap]),$mapTermContext)[0];
+$t->same('Term city',$termNode['address']['addressLocality']??null,'Taxonomy maps resolve term ACF values');
+$t->same([['field_address_map','term_7'],['field_geo_map','term_7']],$GLOBALS['acf_read_objects'],'Each taxonomy map uses the selected term');
+$partial=$addressMap;
+foreach (['street_name','street_number','city','state','country_short','post_code'] as $key) { unset($partial[$key]); }
+$partial['street_name_short']='Road';$partial['state_short']='TH';
+$GLOBALS['acf_values']['field_address_map']=$partial;
+$t->same(['@type'=>'PostalAddress','streetAddress'=>'Road','addressRegion'=>'TH','addressCountry'=>'Greece'],SchemaManager::graph($locationConfig,$context)[0]['address']??null,'Partial map uses available short forms and omits missing components');
+$GLOBALS['acf_values']['field_address_map']=['address'=>'Legacy, formatted address','lat'=>39.7,'lng'=>21.6];
+$t->check(!isset(SchemaManager::graph($locationConfig,$context)[0]['address']),'Legacy map does not fabricate address components from formatted text');
+$t->same([],SchemaManager::graph(Config::mappings([$business]),$context),'Required address still uses parent validation');
+$GLOBALS['acf_values']['field_address_map']=['city'=>['invalid'],'state'=>false,'country_short'=>'invalid','street_number'=>'5','post_code'=>'0'];
+$t->same(['@type'=>'PostalAddress','postalCode'=>'0'],SchemaManager::graph($locationConfig,$context)[0]['address']??null,'Malformed components ignored without dropping valid zero postal code');
+$GLOBALS['acf_values']['field_address_map']=$addressMap;
+foreach ([null, false, 'not a map', ['lat'=>0], ['lat'=>0,'lng'=>181], ['lat'=>91,'lng'=>0], ['lat'=>NAN,'lng'=>0], ['lat'=>0,'lng'=>INF], ['lat'=>true,'lng'=>0], ['lat'=>[],'lng'=>0]] as $i=>$badMap) {
+    $GLOBALS['acf_values']['field_geo_map']=$badMap;
+    $node=SchemaManager::graph($locationConfig,$context)[0];
+    $t->check(!isset($node['geo']) && isset($node['address']),'Invalid/missing coordinates omitted without affecting address (case '.$i.')');
+}
+$GLOBALS['acf_values']['field_geo_map']=['lat'=>0,'lng'=>'0'];
+$t->same(['@type'=>'GeoCoordinates','latitude'=>0.0,'longitude'=>0.0],SchemaManager::graph($locationConfig,$context)[0]['geo']??null,'Both zero coordinates are valid');
+$GLOBALS['acf_values']['field_geo_map']=$geoMap;
+foreach (['not_map','secret','missing_map'] as $fieldName) {
+    $invalidMap=$locationMapping;$invalidMap['fields']['address']=$mapSource('acf_field',$fieldName);
+    $GLOBALS['field_reads']=[];$node=SchemaManager::graph(Config::mappings([$invalidMap]),$context)[0];
+    $t->check(!isset($node['address']) && $GLOBALS['field_reads']===['field_geo_map'],'Unregistered, password or wrong ACF type is not read: '.$fieldName);
+}
+$invalidOption=$mapOrg;$invalidOption['fields']['address']=$mapSource('acf_option_field','not_map');
+$t->check(!isset(SchemaManager::graph(Config::mappings([$invalidOption]),$context)[0]['address']),'Options adapter also rejects non-map fields');
+$t->same(null,(new SourceResolver())->resolve(['type'=>'acf_option_field','field'=>'address_map'],$context),'Options source is not available to ordinary scalar mappings');
+// Nested repeater object fields use their own selected subfields from filtered raw rows.
+$GLOBALS['acf']['map_repeater']=['key'=>'field_map_repeater','type'=>'repeater','sub_fields'=>[
+    ['key'=>'field_department_name','name'=>'name','type'=>'text'], ['key'=>'field_address_row','name'=>'address_map','type'=>'google_map'],
+    ['key'=>'field_geo_row','name'=>'geo_map','type'=>'google_map'], ['key'=>'field_private_map','name'=>'private_map','type'=>'password']]];
+$GLOBALS['acf_values']['field_map_repeater']=[['field_department_name'=>'Branch One','field_address_row'=>['city'=>'One'],'field_geo_row'=>['lat'=>1,'lng'=>2],'field_private_map'=>$addressMap],['field_department_name'=>'Branch Two','field_address_row'=>['city'=>'Two'],'field_geo_row'=>['lat'=>3,'lng'=>4],'field_private_map'=>$addressMap]];
+$branch=$business;$branch['fields']['department']=['mode'=>'foreach','source'=>['type'=>'acf_repeater','field'=>'map_repeater'],'children'=>['name'=>$source('acf_sub_field','name'),'address'=>$mapSource('acf_sub_field','address_map'),'geo'=>$mapSource('acf_sub_field','geo_map')]];
+$branchNode=SchemaManager::graph(Config::mappings([$branch]),$context)[0];
+$t->same('One',$branchNode['department'][0]['address']['addressLocality']??null,'Nested repeater address uses first row');
+$t->same(4.0,$branchNode['department'][1]['geo']['longitude']??null,'Nested repeater geo uses second row');
+$branch['fields']['department']['children']['geo']=$mapSource('acf_sub_field','private_map');
+$t->check(!isset(SchemaManager::graph(Config::mappings([$branch]),$context)[0]['department'][0]['geo']),'Password subfield cannot become a map adapter source');
+// Validation, transfer, local override, and unsaved preview share the adapter mode.
+$badConfigs=[];
+$invalid=$locationMapping;$invalid['fields']['name']=$mapSource('acf_field','address_map');$badConfigs[]=$invalid;
+$invalid=$product;$invalid['fields']['offers']=$mapSource('acf_field','address_map');$badConfigs[]=$invalid;
+$invalid=$locationMapping;$invalid['fields']['address']=$mapSource('static','address_map');$badConfigs[]=$invalid;
+$invalid=$locationMapping;$invalid['fields']['address']['source']['path']='city';$badConfigs[]=$invalid;
+$invalid=$locationMapping;$invalid['fields']['name']=$source('acf_option_field','address_map');$badConfigs[]=$invalid;
+foreach ($badConfigs as $i=>$invalid) {
+    try { Config::mappings([$invalid]);$t->check(false,'Invalid adapter config rejected ('.$i.')'); } catch(InvalidArgumentException $e) { $t->check(true,'Invalid adapter config rejected ('.$i.')'); }
+}
+$adapterPlan=MappingTransfer::plan([],MappingRepository::revision([]),MappingTransfer::export($locationConfig));
+$t->same($locationMapping['fields'],$adapterPlan['mappings']['map-00001']['fields'],'Export/import retains independent ACF selectors');
+$t->same(false,$adapterPlan['mappings']['map-00001']['enabled'],'Imported adapter mapping remains disabled for review');
+$t->same(0,$adapterPlan['reset'],'Adapter selectors are not mistaken for media IDs');
+$adapterLocal=Config::overrides(['map-00001'=>['action'=>'replace','mapping'=>$locationMapping]],$locationConfig);
+$t->same($locationMapping['fields'],$adapterLocal['map-00001']['mapping']['fields'],'Local replacement retains adapter configuration');
+$optionsBefore=$GLOBALS['options'];
+$preview=\XeniosSEO\Schema\Core\Preview::generate($locationConfig,MappingRepository::revision($locationConfig),'edit','map-00001',[$locationMapping],$context,[]);
+$t->same(SchemaManager::graph($locationConfig,$context),$preview['graph']['@graph'],'Preview emits same adapter graph as frontend');
+$t->same($optionsBefore,$GLOBALS['options'],'Adapter preview does not persist data');
+$fields=array_column((new \XeniosSEO\Schema\Schemas\TouristAttraction())::blueprint()->toArray()['fields'],null,'key');
+$t->check(isset($fields['address']['objectAdapters']['acf_google_map'],$fields['geo']['objectAdapters']['acf_google_map'])&&!isset($fields['name']['objectAdapters']),'Blueprint exposes adapter only on supported typed objects');
 $t->finish();
